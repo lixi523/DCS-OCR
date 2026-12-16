@@ -1,0 +1,112 @@
+﻿$ErrorActionPreference = "Stop"
+
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$pythonVersion = python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
+if ($LASTEXITCODE -ne 0) { throw "Unable to query Python version" }
+$versionParts = $pythonVersion.Split('.') | ForEach-Object { [int]$_ }
+if ($versionParts[0] -ne 3 -or $versionParts[1] -lt 10 -or $versionParts[1] -ge 14) {
+    throw "Build requires Python 3.10 through 3.13; found $pythonVersion"
+}
+python -c "import paddle, paddleocr, paddlex, PyInstaller"
+if ($LASTEXITCODE -ne 0) { throw "PaddlePaddle, PaddleOCR, PaddleX and PyInstaller must be installed in the build environment" }
+
+$modelDirectory = Join-Path $projectRoot "models\PP-OCRv6_medium_rec"
+$releaseDirectory = Join-Path $projectRoot "dist\DCS-OCR"
+$runningRelease = Get-Process -Name "DCS-OCR" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path.StartsWith($releaseDirectory, [System.StringComparison]::OrdinalIgnoreCase) }
+if ($runningRelease) {
+    $processIds = ($runningRelease | ForEach-Object { $_.Id }) -join ", "
+    throw "Close the running DCS-OCR release process (PID: $processIds) before rebuilding: $releaseDirectory"
+}
+if (-not (Test-Path -LiteralPath $modelDirectory -PathType Container)) {
+    throw "OCR model directory is missing: $modelDirectory"
+}
+$modelFiles = Get-ChildItem -LiteralPath $modelDirectory -Recurse -File
+if ($modelFiles.Count -eq 0) {
+    throw "OCR model directory is empty: $modelDirectory"
+}
+if (-not (Get-ChildItem -LiteralPath $modelDirectory -Recurse -Filter "inference.json" -File | Select-Object -First 1)) {
+    throw "PaddleX inference.json metadata is missing from $modelDirectory"
+}
+if (-not (Get-ChildItem -LiteralPath $modelDirectory -Recurse -Filter "inference.pdiparams" -File | Select-Object -First 1)) {
+    throw "Paddle inference.pdiparams weights are missing from $modelDirectory"
+}
+
+Push-Location $projectRoot
+try {
+    $workDirectory = Join-Path $projectRoot (".tmp\pyinstaller-work-$(Get-Date -Format 'yyyyMMdd-HHmmss')")
+    New-Item -ItemType Directory -Path $workDirectory | Out-Null
+    $stagingDistDirectory = Join-Path $workDirectory "dist"
+    New-Item -ItemType Directory -Path $stagingDistDirectory | Out-Null
+    python -m PyInstaller --noconfirm --clean --windowed --onedir `
+        --distpath $stagingDistDirectory `
+        --workpath $workDirectory `
+        --name DCS-OCR `
+        --paths src `
+        --collect-all paddleocr `
+        --collect-all paddlex `
+        --collect-all paddle `
+        --collect-all pypdfium2 `
+        --collect-all pystray `
+        --copy-metadata python-bidi `
+        --copy-metadata pypdfium2 `
+        --copy-metadata opencv-contrib-python `
+        --copy-metadata pystray `
+        --add-data "models;models" `
+        src\dcs_ocr\launcher.py
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
+
+    $builtReleaseDirectory = Join-Path $stagingDistDirectory "DCS-OCR"
+    New-Item -ItemType Directory -Force -Path (Join-Path $builtReleaseDirectory "config") | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $builtReleaseDirectory "logs") | Out-Null
+    Copy-Item -LiteralPath (Join-Path $projectRoot "README.md") -Destination $builtReleaseDirectory -Force
+    Copy-Item -LiteralPath (Join-Path $projectRoot "docs\设计方案.md") -Destination $builtReleaseDirectory -Force
+    Copy-Item -LiteralPath (Join-Path $projectRoot "docs\开发与打包.md") -Destination $builtReleaseDirectory -Force
+    python -m pip freeze | Out-File -LiteralPath (Join-Path $builtReleaseDirectory "release-dependencies.txt") -Encoding utf8
+    if ($LASTEXITCODE -ne 0) { throw "Failed to write dependency manifest" }
+    $manifestPath = Join-Path $builtReleaseDirectory "model-manifest.sha256"
+    Get-ChildItem -LiteralPath $modelDirectory -Recurse -File |
+        Sort-Object FullName |
+        ForEach-Object {
+            $relativePath = $_.FullName.Substring($modelDirectory.Length + 1)
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $relativePath"
+        } | Out-File -LiteralPath $manifestPath -Encoding utf8
+
+    $pythonDll = "_internal\python$($pythonVersion.Replace('.', '')).dll"
+    $requiredReleaseFiles = @(
+        "DCS-OCR.exe",
+        $pythonDll,
+        "_internal\vcruntime140.dll",
+        "_internal\vcruntime140_1.dll",
+        "_internal\paddle\base\libpaddle.pyd",
+        "_internal\pypdfium2\__init__.py",
+        "_internal\pystray\_win32.py",
+        "_internal\models\PP-OCRv6_medium_rec\inference.json",
+        "_internal\models\PP-OCRv6_medium_rec\inference.pdiparams",
+        "release-dependencies.txt",
+        "model-manifest.sha256"
+    )
+    foreach ($relativePath in $requiredReleaseFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $builtReleaseDirectory $relativePath) -PathType Leaf)) {
+            throw "Portable release is incomplete; required file is missing: $relativePath"
+        }
+    }
+    $metadataDirectory = Join-Path $builtReleaseDirectory "_internal"
+    foreach ($metadataPattern in @("python_bidi-*.dist-info", "pypdfium2-*.dist-info", "opencv_contrib_python-*.dist-info", "pystray-*.dist-info")) {
+        if (-not (Get-ChildItem -LiteralPath $metadataDirectory -Directory -Filter $metadataPattern | Select-Object -First 1)) {
+            throw "Portable release is incomplete; required Python metadata is missing: $metadataPattern"
+        }
+    }
+    $previousReleaseDirectory = Join-Path $projectRoot (".tmp\previous-release-$(Get-Date -Format 'yyyyMMdd-HHmmss')")
+    if (Test-Path -LiteralPath $releaseDirectory) {
+        Copy-Item -LiteralPath $releaseDirectory -Destination $previousReleaseDirectory -Recurse -Force
+        Write-Output "Previous release preserved: $previousReleaseDirectory"
+    }
+    New-Item -ItemType Directory -Force -Path $releaseDirectory | Out-Null
+    Copy-Item -Path (Join-Path $builtReleaseDirectory "*") -Destination $releaseDirectory -Recurse -Force
+    Write-Output "Portable release ready: $releaseDirectory"
+    Write-Output "Copy the entire dist\DCS-OCR folder to a Windows 10/11 x64 computer and run DCS-OCR.exe. Do not copy from build."
+} finally {
+    Pop-Location
+}

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dcs-ocr"
+version = "0.1.0"
+description = "Single-screen DCS OCR and Modbus TCP acquisition gateway"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "numpy>=1.26,<3",
+    "opencv-python-headless>=4.10,<5",
+    "Pillow>=10,<13",
+    "pystray>=0.19.5,<0.20",
+    "paddleocr>=3.8.0,<3.9.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "pyinstaller>=6.10,<7"]
+
+[project.gui-scripts]
+dcs-ocr = "dcs_ocr.launcher:run"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

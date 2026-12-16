@@ -1,0 +1,14 @@
+.venv/
+.tmp/
+.pytest_cache/
+/pytest-cache-files-*/
+build/
+dist/
+__pycache__/
+*.egg-info/
+*.py[cod]
+models/*
+!models/.gitkeep
+logs/
+config/config.json
+config/config.json.bak
