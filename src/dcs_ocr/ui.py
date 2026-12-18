@@ -4,6 +4,9 @@ import queue
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
+from PIL import Image, ImageTk
+
+from . import __version__
 from .capture import WindowsCapture
 from .config import (
     DEFAULT_POINT_ADDRESS,
@@ -16,6 +19,7 @@ from .config import (
     load_config,
     parse_register_address,
     point_address_for_id,
+    resource_directory,
     save_config,
     validate_config,
 )
@@ -23,6 +27,9 @@ from .modbus import ModbusTcpServer
 from .service import AcquisitionService
 from .snapshot import SnapshotStore
 from .tray import TrayController
+
+
+APP_GITHUB_URL = "https://github.com/lixi523/DCS-OCR"
 
 
 HELP_TEXT = """DCS-OCR 使用教程
@@ -35,17 +42,19 @@ HELP_TEXT = """DCS-OCR 使用教程
 
 二、设置画面锚点和点位
 1. 先点击“框选画面锚点”，在目标画面中框选固定不变的标题文字，并输入程序应识别出的文字。
-2. 点击“添加数值点”，框选只包含数字的 ROI，填写点位名称、量程和 OCR 阈值。
+2. 点击“框选添加数值点”，框选只包含数字的 ROI，填写点位名称、量程和 OCR 阈值。
 3. 选中已有点位后点击“重新框选选中点位”只更新截图区域；双击点位行可编辑参数。
 4. 框选时主窗口会先最小化；截图完成后恢复主窗口，再显示选区窗口。截图完成、取消或失败后都会恢复主窗口。
 5. 点击“应用”保存参数修改。删除点位前请确认当前选择。
 
 三、启动采集和排查状态
-1. 保存配置后点击“启动采集”，点击“停止”结束采集。
+1. 保存配置后点击“启动采集”，点击“停止采集”结束采集。
 2. “截图 OK”表示已经取得图像；“画面 OK”表示锚点匹配当前画面；“OCR 就绪”表示识别模型已加载。
 3. “必采点未通过”表示至少一个 required 点位当前无有效结果。截图成功不代表 OCR 数值一定有效。
 4. 质量码为 0 表示有效。质量码 7 表示本轮发布耗时超过允许门限；质量码 4 通常表示画面锚点未匹配；其他错误请结合日志和点位 ROI 排查。
-5. 如果耗时经常超过门限，可在“高级设置”调整允许发布延迟；仍需确认实际 DCS 画面和 OCR 识别结果。
+5. 每轮只对像素发生变化（或首次出现）的锚点/点位 ROI 执行 OCR；像素未变的 ROI 复用上次识别结果，状态栏会显示截图、裁剪、OCR、发布各段耗时以及送识别图像数和缓存命中数。
+6. “高级设置”中的“识别模型”可切换已放入 models 目录的识别模型（如 PP-OCRv6_small_rec）；切换并保存后需先“停止采集”再“启动采集”生效，并核对画面锚点和各点位数值是否仍正确。
+7. 如果耗时仍经常超过门限，可在“高级设置”调整允许发布延迟；仍需确认实际 DCS 画面和 OCR 识别结果。
 
 四、Modbus TCP 读取
 1. 勾选“Modbus TCP Server 启用”，填写监听地址、端口和 Unit ID，点击“保存配置”后重新启动采集。
@@ -87,7 +96,7 @@ HELP_TEXT = """DCS-OCR 使用教程
 class DcsOcrApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("DCS-OCR 0.1.0")
+        self.root.title(f"DCS-OCR {__version__}")
         self.root.geometry("1000x680")
         self.root.minsize(820, 540)
         self.app_dir = app_directory()
@@ -144,17 +153,18 @@ class DcsOcrApp:
 
         actions = ttk.Frame(self.root)
         actions.grid(row=1, column=0, sticky="ew", padx=8, pady=4)
-        ttk.Button(actions, text="使用帮助", command=self._show_help).pack(side="left", padx=3)
-        ttk.Button(actions, text="截图预览", command=self._preview).pack(side="left", padx=3)
-        ttk.Button(actions, text="框选画面锚点", command=lambda: self._select_region("anchor")).pack(side="left", padx=3)
-        ttk.Button(actions, text="添加数值点", command=lambda: self._select_region("numeric")).pack(side="left", padx=3)
-        ttk.Button(actions, text="高级设置", command=self._advanced_settings).pack(side="left", padx=3)
-        ttk.Button(actions, text="重新框选选中点位", command=self._reselect_selected_point_region).pack(side="left", padx=3)
-        ttk.Button(actions, text="删除选中点位", command=self._delete_point).pack(side="left", padx=3)
         self.start_button = ttk.Button(actions, text="启动采集", command=self._start)
-        self.start_button.pack(side="right", padx=3)
-        self.stop_button = ttk.Button(actions, text="停止", command=self._stop, state="disabled")
-        self.stop_button.pack(side="right", padx=3)
+        self.start_button.pack(side="left", padx=2)
+        self.stop_button = ttk.Button(actions, text="停止采集", command=self._stop, state="disabled")
+        self.stop_button.pack(side="left", padx=2)
+        ttk.Button(actions, text="框选画面锚点", command=lambda: self._select_region("anchor")).pack(side="left", padx=2)
+        ttk.Button(actions, text="框选添加数值点", command=lambda: self._select_region("numeric")).pack(side="left", padx=2)
+        ttk.Button(actions, text="重新框选选中点位", command=self._reselect_selected_point_region).pack(side="left", padx=2)
+        ttk.Button(actions, text="删除选中点位", command=self._delete_point).pack(side="left", padx=2)
+        ttk.Button(actions, text="高级设置", command=self._advanced_settings).pack(side="left", padx=2)
+        ttk.Button(actions, text="截图预览", command=self._preview).pack(side="left", padx=2)
+        ttk.Button(actions, text="使用帮助", command=self._show_help).pack(side="left", padx=2)
+        ttk.Button(actions, text="关于", command=self._show_about).pack(side="left", padx=2)
 
         status_box = ttk.LabelFrame(self.root, text="运行状态")
         status_box.grid(row=2, column=0, sticky="ew", padx=8, pady=5)
@@ -187,6 +197,12 @@ class DcsOcrApp:
         self.config["modbus"].update({"enabled": bool(self.modbus_enabled_var.get()), "host": self.modbus_host_var.get().strip(), "port": int(self.modbus_port_var.get()), "unit_id": int(self.unit_id_var.get())})
         return self.config
 
+    def _center_dialog(self, dialog, width: int, height: int) -> None:
+        self.root.update_idletasks()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 2)
+        dialog.geometry(f"{width}x{height}+{x}+{y}")
+
     def _show_help(self):
         if self._help_window is not None and self._help_window.winfo_exists():
             self._help_window.deiconify()
@@ -196,8 +212,8 @@ class DcsOcrApp:
         dialog = tk.Toplevel(self.root)
         self._help_window = dialog
         dialog.title("DCS-OCR 使用教程")
-        dialog.geometry("760x620")
         dialog.transient(self.root)
+        self._center_dialog(dialog, 760, 620)
 
         content = tk.Frame(dialog)
         content.pack(fill="both", expand=True, padx=8, pady=8)
@@ -216,6 +232,31 @@ class DcsOcrApp:
 
         dialog.protocol("WM_DELETE_WINDOW", close)
         ttk.Button(dialog, text="关闭", command=close).pack(pady=(0, 8))
+
+    def _show_about(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("关于 DCS-OCR")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        self._center_dialog(dialog, 392, 330)
+        dialog.resizable(False, False)
+        content = ttk.Frame(dialog)
+        content.pack(fill="both", expand=True, padx=16, pady=14)
+        ttk.Label(content, text="名称: DCS-OCR").grid(row=0, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Label(content, text=f"版本: v{__version__}").grid(row=1, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Label(content, text=f"地址: {APP_GITHUB_URL}").grid(row=2, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Label(content, text="作者：").grid(row=3, column=0, sticky="nw", pady=(8, 0))
+        qr_path = resource_directory() / "docs" / "二维码.png"
+        try:
+            with Image.open(qr_path) as image:
+                qr_image = image.copy()
+            qr_image.thumbnail((150, 150), Image.Resampling.LANCZOS)
+            photo = ImageTk.PhotoImage(qr_image, master=dialog)
+            qr_label = ttk.Label(content, image=photo)
+            qr_label.image = photo
+            qr_label.grid(row=3, column=1, sticky="w", padx=(16, 0), pady=(4, 0))
+        except Exception:
+            ttk.Label(content, text="二维码图片未能加载").grid(row=3, column=1, sticky="w", padx=(16, 0), pady=(8, 0))
 
     def _advanced_settings(self):
         dialog = tk.Toplevel(self.root)
@@ -237,17 +278,48 @@ class DcsOcrApp:
         ttk.Label(dialog, text="画面锚点置信度").grid(row=2, column=0, padx=8, pady=6, sticky="w")
         ttk.Entry(dialog, textvariable=anchor_confidence).grid(row=2, column=1, padx=8, pady=6)
 
+        recognition = self.config.setdefault("recognition", {})
+        current_model = recognition.get("model_name", "PP-OCRv6_medium_rec")
+        model_choices = self._available_models()
+        if current_model not in model_choices:
+            model_choices.append(current_model)
+        model_name = tk.StringVar(value=current_model)
+        ttk.Label(dialog, text="识别模型").grid(row=3, column=0, padx=8, pady=6, sticky="w")
+        ttk.Combobox(dialog, textvariable=model_name, values=model_choices, state="readonly", width=28).grid(row=3, column=1, padx=8, pady=6)
+
         def commit():
             try:
                 for key, variable in variables.items():
                     self.config["capture"][key] = int(variable.get())
                 self.config["page"]["anchor_min_confidence"] = float(anchor_confidence.get())
+                self._apply_model_choice(model_name.get())
                 if self._save():
                     dialog.destroy()
             except Exception as exc:
                 messagebox.showerror("设置错误", str(exc), parent=dialog)
 
-        ttk.Button(dialog, text="应用", command=commit).grid(row=3, column=0, columnspan=2, pady=8)
+        ttk.Button(dialog, text="应用", command=commit).grid(row=4, column=0, columnspan=2, pady=8)
+
+    @staticmethod
+    def _available_models() -> list[str]:
+        models_directory = resource_directory() / "models"
+        if not models_directory.is_dir():
+            return []
+        choices = []
+        for directory in sorted(models_directory.iterdir()):
+            if not directory.is_dir():
+                continue
+            if (directory / "inference.json").is_file() and (directory / "inference.pdiparams").is_file():
+                choices.append(directory.name)
+        return choices
+
+    def _apply_model_choice(self, name: str) -> None:
+        name = str(name).strip()
+        if not name:
+            return
+        recognition = self.config.setdefault("recognition", {})
+        recognition["model_name"] = name
+        recognition["model_dir"] = f"models/{name}"
 
     def _save(self):
         try:
@@ -619,7 +691,10 @@ class DcsOcrApp:
         self.status_var.set(
             f"帧 {event['frame_seq']} | 截图 {'OK' if event['capture_ok'] else '失败'} | "
             f"画面 {'OK' if event['page_match_ok'] else '未确认'} | 必采点 {'OK' if event['acquisition_ok'] else '未通过'} | "
-            f"OCR {'就绪' if event['model_ready'] else '未就绪'} | {event['elapsed_ms']} ms | {event['message']}"
+            f"OCR {'就绪' if event['model_ready'] else '未就绪'} | {event['elapsed_ms']} ms"
+            f"（截图 {event.get('capture_ms', 0)} / 裁剪 {event.get('crop_ms', 0)} / OCR {event.get('ocr_ms', 0)}"
+            f" / 发布 {event.get('publish_ms', 0)}；送识别 {event.get('ocr_images', 0)}，缓存命中 {event.get('ocr_cache_hits', 0)}）"
+            f" | {event['message']}"
         )
 
     def _log(self, message: str):

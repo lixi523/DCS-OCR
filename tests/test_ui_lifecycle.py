@@ -29,6 +29,21 @@ class FakeRoot:
         self.calls.append("after_idle")
         callback(*args)
 
+    def update_idletasks(self):
+        pass
+
+    def winfo_rootx(self):
+        return 100
+
+    def winfo_rooty(self):
+        return 100
+
+    def winfo_width(self):
+        return 1000
+
+    def winfo_height(self):
+        return 680
+
     def destroy(self):
         self.calls.append("destroy")
 
@@ -315,13 +330,131 @@ def test_build_ui_includes_help_button(monkeypatch):
     app._build_ui()
 
     assert not any(widget.kwargs.get("text") == "添加 DI 点" for widget in created)
+    assert not any(widget.kwargs.get("text") == "添加数值点" for widget in created)
+    assert app.start_button.kwargs["text"] == "启动采集"
+    assert app.stop_button.kwargs["text"] == "停止采集"
+    expected_actions = [
+        "启动采集",
+        "停止采集",
+        "框选画面锚点",
+        "框选添加数值点",
+        "重新框选选中点位",
+        "删除选中点位",
+        "高级设置",
+        "截图预览",
+        "使用帮助",
+        "关于",
+    ]
+    action_labels = [widget.kwargs.get("text") for widget in created if widget.kwargs.get("text") in expected_actions]
+    assert action_labels == expected_actions
     assert any(widget.kwargs.get("text") == "使用帮助" and widget.kwargs.get("command") == app._show_help for widget in created)
-    action_labels = [widget.kwargs.get("text") for widget in created]
-    assert action_labels.index("使用帮助") + 1 == action_labels.index("截图预览")
+    assert any(widget.kwargs.get("text") == "关于" and widget.kwargs.get("command") == app._show_about for widget in created)
     edit_button = next((widget for widget in created if widget.kwargs.get("text") == "重新框选选中点位"), None)
     assert edit_button is not None
     assert edit_button.kwargs["command"] == app._reselect_selected_point_region
     assert app.table.bindings["<Double-1>"] == app._edit_point
+
+
+def test_about_dialog_displays_version_url_author_and_qr(monkeypatch, tmp_path):
+    from dcs_ocr import ui
+
+    qr_path = tmp_path / "docs" / "二维码.png"
+    qr_path.parent.mkdir(parents=True)
+    qr_path.write_bytes(b"fake-png")
+    monkeypatch.setattr(ui, "resource_directory", lambda: tmp_path)
+    opened = []
+
+    class FakeImage:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def copy(self):
+            return self
+
+        def thumbnail(self, size, resample):
+            self.thumbnail_args = (size, resample)
+
+    class FakePhoto:
+        def __init__(self, image, master=None):
+            self.image = image
+            self.master = master
+
+    monkeypatch.setattr(ui.Image, "open", lambda path: opened.append(path) or FakeImage())
+    monkeypatch.setattr(ui.ImageTk, "PhotoImage", FakePhoto)
+
+    windows = []
+    labels = []
+    buttons = []
+
+    class FakeDialog:
+        def __init__(self, *_args):
+            self.calls = []
+            windows.append(self)
+
+        def title(self, value):
+            self.calls.append(("title", value))
+
+        def transient(self, parent):
+            self.calls.append(("transient", parent))
+
+        def grab_set(self):
+            self.calls.append(("grab_set",))
+
+        def geometry(self, value):
+            self.calls.append(("geometry", value))
+
+        def resizable(self, *_args):
+            self.calls.append(("resizable",))
+
+        def destroy(self):
+            self.calls.append(("destroy",))
+
+    class FakeWidget:
+        def __init__(self, *_args, **kwargs):
+            self.kwargs = kwargs
+
+        def pack(self, **_kwargs):
+            pass
+
+        def grid(self, **_kwargs):
+            pass
+
+    def make_label(parent, **kwargs):
+        widget = FakeWidget(parent, **kwargs)
+        labels.append(widget)
+        return widget
+
+    def make_button(parent, **kwargs):
+        widget = FakeWidget(parent, **kwargs)
+        buttons.append(widget)
+        return widget
+
+    monkeypatch.setattr(ui.tk, "Toplevel", FakeDialog)
+    monkeypatch.setattr(ui.ttk, "Frame", FakeWidget)
+    monkeypatch.setattr(ui.ttk, "Label", make_label)
+    monkeypatch.setattr(ui.ttk, "Button", make_button)
+
+    app = DcsOcrApp.__new__(DcsOcrApp)
+    app.root = FakeRoot()
+    app._show_about()
+
+    assert len(windows) == 1
+    assert ("title", "关于 DCS-OCR") in windows[0].calls
+    assert ("transient", app.root) in windows[0].calls
+    assert ("grab_set",) in windows[0].calls
+    assert ("geometry", "392x330+404+275") in windows[0].calls
+    texts = [widget.kwargs.get("text", "") for widget in labels]
+    assert "名称: DCS-OCR" in texts
+    assert "版本: v0.1.0" in texts
+    assert "地址: https://github.com/lixi523/DCS-OCR" in texts
+    assert "作者：" in texts
+    assert opened == [qr_path]
+    qr_labels = [widget for widget in labels if isinstance(widget.kwargs.get("image"), FakePhoto)]
+    assert len(qr_labels) == 1
+    assert buttons == []
 
 
 def test_help_window_is_scrollable_read_only_non_modal_and_reused(monkeypatch):
@@ -413,6 +546,7 @@ def test_help_window_is_scrollable_read_only_non_modal_and_reused(monkeypatch):
     assert len(windows) == len(frames) == len(texts) == len(scrollbars) == len(buttons) == 1
     assert ("title", "DCS-OCR 使用教程") in windows[0].calls
     assert ("transient", app.root) in windows[0].calls
+    assert ("geometry", "760x620+220+130") in windows[0].calls
     assert "grab_set" not in dir(windows[0])
     assert ("configure", {"state": "disabled"}) in texts[0].calls
     content = next(call[2] for call in texts[0].calls if call[0] == "insert")
@@ -448,3 +582,32 @@ def test_close_hides_and_exit_command_stops_application():
 
     assert app.root.calls == ["withdraw", "deiconify", "lift", "destroy"]
     assert stopped == [True, "tray"]
+
+
+def test_model_choice_updates_recognition_config():
+    import copy
+
+    from dcs_ocr.config import DEFAULT_CONFIG
+
+    app = DcsOcrApp.__new__(DcsOcrApp)
+    app.config = copy.deepcopy(DEFAULT_CONFIG)
+
+    app._apply_model_choice("PP-OCRv6_small_rec")
+
+    assert app.config["recognition"] == {
+        "model_name": "PP-OCRv6_small_rec",
+        "model_dir": "models/PP-OCRv6_small_rec",
+    }
+
+
+def test_available_models_lists_only_complete_model_directories(tmp_path, monkeypatch):
+    models = tmp_path / "models"
+    for name, complete in (("PP-OCRv6_medium_rec", True), ("PP-OCRv6_small_rec", True), ("incomplete_rec", False)):
+        directory = models / name
+        directory.mkdir(parents=True)
+        (directory / "inference.json").write_text("{}", encoding="utf-8")
+        if complete:
+            (directory / "inference.pdiparams").write_bytes(b"weights")
+    monkeypatch.setattr("dcs_ocr.ui.resource_directory", lambda: tmp_path)
+
+    assert DcsOcrApp._available_models() == ["PP-OCRv6_medium_rec", "PP-OCRv6_small_rec"]

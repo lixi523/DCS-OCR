@@ -33,10 +33,15 @@ class AcquisitionService:
         self._frame_seq = 0
         self._heartbeat = 0
         self._last_ocr_error: str | None = None
+        # Per-region OCR cache: key -> (image signature, text, score).
+        # A hit means the current frame's ROI pixels are byte-identical to the
+        # pixels that produced the cached OCR result, so recognition can be skipped.
+        self._ocr_cache: dict[tuple, tuple[tuple, str, float]] = {}
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
+        self._ocr_cache.clear()
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="dcs-acquisition", daemon=True)
         self._thread.start()
@@ -73,6 +78,15 @@ class AcquisitionService:
     def _acquire(self, started: float) -> None:
         import numpy as np
 
+        timings = {
+            "capture_ms": 0,
+            "crop_ms": 0,
+            "ocr_ms": 0,
+            "publish_ms": 0,
+            "ocr_images": 0,
+            "ocr_cache_hits": 0,
+        }
+        capture_started = time.monotonic()
         capture_cfg = self.config["capture"]
         if capture_cfg["mode"] == "desktop":
             frame = self._capture.capture_desktop()
@@ -85,6 +99,7 @@ class AcquisitionService:
             selected = candidates[0]
             frame = self._capture.capture_window(selected.handle)
             title = selected.title
+        timings["capture_ms"] = int((time.monotonic() - capture_started) * 1000)
         if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.size == 0:
             raise RuntimeError("截图为空或格式无效")
         sample_monotonic = time.monotonic()
@@ -93,37 +108,68 @@ class AcquisitionService:
         page = self.config["page"]
         points = page.get("points", [])
         regions = []
+        region_keys: list[tuple] = []
         point_region_indices: dict[int, int] = {}
         anchor_index = None
-        anchor_region = page.get("anchor_region")
+        crop_started = time.monotonic()
         try:
+            anchor_region = page.get("anchor_region")
             if anchor_region is not None:
                 anchor_index = len(regions)
                 regions.append(self._crop(frame, anchor_region))
+                region_keys.append(("anchor",))
             for point in points:
-                point_region_indices[int(point["id"])] = len(regions)
+                point_id = int(point["id"])
+                point_region_indices[point_id] = len(regions)
                 regions.append(self._crop(frame, point["region"]))
+                region_keys.append(("point", point_id))
         except RegionOutOfBounds:
+            timings["crop_ms"] = int((time.monotonic() - crop_started) * 1000)
             self._invalidate_points(8)
-            self._publish(started, True, False, False, bool(self._recognizer and self._recognizer.ready), title, "ROI 超出截图范围，请重新校准")
+            self._publish(started, True, False, False, bool(self._recognizer and self._recognizer.ready), title,
+                          "ROI 超出截图范围，请重新校准", timings)
             return
+        timings["crop_ms"] = int((time.monotonic() - crop_started) * 1000)
 
         recognizer = self._recognizer
         model_ready = False
         recognized: dict[int, tuple[str, float]] = {}
-        try:
-            ocr_indices = [index for index, image in enumerate(regions) if image is not None]
-            if ocr_indices:
-                outputs = recognizer.recognize_many([regions[index] for index in ocr_indices])
+        ocr_started = time.monotonic()
+        pending_indices: list[int] = []
+        pending_images = []
+        pending_keys: list[tuple[tuple, tuple]] = []
+        new_cache: dict[tuple, tuple[tuple, str, float]] = {}
+        for index, image in enumerate(regions):
+            key = region_keys[index]
+            signature = (tuple(image.shape), image.tobytes())
+            cached = self._ocr_cache.get(key)
+            if cached is not None and cached[0] == signature:
+                recognized[index] = (cached[1], cached[2])
+                new_cache[key] = cached
+            else:
+                pending_indices.append(index)
+                pending_images.append(image)
+                pending_keys.append((key, signature))
+        if pending_images:
+            try:
+                outputs = recognizer.recognize_many(pending_images)
                 model_ready = recognizer.ready
-                recognized = {index: output for index, output in zip(ocr_indices, outputs)}
+                for index, (key, signature), output in zip(pending_indices, pending_keys, outputs):
+                    recognized[index] = output
+                    new_cache[key] = (signature, output[0], output[1])
                 self._last_ocr_error = None
-        except Exception as exc:
-            error = str(exc)
-            if error != self._last_ocr_error:
-                logger.exception("OCR initialization or inference failed")
-                self.events.put({"type": "warning", "message": f"OCR 不可用：{exc}"})
-                self._last_ocr_error = error
+            except Exception as exc:
+                error = str(exc)
+                if error != self._last_ocr_error:
+                    logger.exception("OCR initialization or inference failed")
+                    self.events.put({"type": "warning", "message": f"OCR 不可用：{exc}"})
+                    self._last_ocr_error = error
+        else:
+            model_ready = bool(recognizer and recognizer.ready)
+        self._ocr_cache = new_cache
+        timings["ocr_ms"] = int((time.monotonic() - ocr_started) * 1000)
+        timings["ocr_images"] = len(pending_images)
+        timings["ocr_cache_hits"] = len(regions) - len(pending_images)
 
         page_match = True
         expected_anchor = page.get("anchor_text", "").strip()
@@ -133,7 +179,7 @@ class AcquisitionService:
             page_match = compact(expected_anchor) == compact(anchor_text) and anchor_score >= float(page.get("anchor_min_confidence", 0.6))
         if not page_match:
             self._invalidate_points(4)
-            self._publish(started, True, False, False, model_ready, title, "目标画面未确认")
+            self._publish(started, True, False, False, model_ready, title, "目标画面未确认", timings)
             return
 
         now = time.monotonic()
@@ -175,7 +221,7 @@ class AcquisitionService:
         required_states = [self._states.get(int(point["id"])) for point in points if point.get("required", True)]
         acquisition_ok = bool(required_states) and all(state is not None and state.valid for state in required_states)
         self._publish(started, True, True, acquisition_ok, model_ready, title,
-                      "超过允许发布延迟" if late else "采集完成")
+                      "超过允许发布延迟" if late else "采集完成", timings)
 
     @staticmethod
     def _crop(frame, rect):
@@ -193,14 +239,18 @@ class AcquisitionService:
             point_id = int(point["id"])
             self._states[point_id] = update_point_state(self._states.get(point_id), None, False, code)
 
-    def _fail_cycle(self, code: int, started: float, message: str) -> None:
+    def _fail_cycle(self, code: int, started: float, message: str,
+                    timings: dict | None = None) -> None:
         self._invalidate_points(code)
-        self._publish(started, False, False, False, bool(self._recognizer and self._recognizer.ready), "", message)
+        self._publish(started, False, False, False, bool(self._recognizer and self._recognizer.ready), "", message, timings)
 
     def _publish(self, started: float, capture_ok: bool, page_match_ok: bool,
-                 acquisition_ok: bool, model_ready: bool, title: str, message: str) -> None:
+                 acquisition_ok: bool, model_ready: bool, title: str, message: str,
+                 timings: dict | None = None) -> None:
+        timings = timings if timings is not None else {}
+        publish_started = time.monotonic()
         self._heartbeat += 1
-        elapsed_ms = int((time.monotonic() - started) * 1000)
+        elapsed_ms = int((publish_started - started) * 1000)
         cfg = self.config["capture"]
         now = time.monotonic()
         stale_after = int(cfg.get("stale_timeout_ms", 0)) / 1000
@@ -222,6 +272,7 @@ class AcquisitionService:
             cycle_ms=elapsed_ms,
         )
         self.store.replace(snapshot)
+        timings["publish_ms"] = int((time.monotonic() - publish_started) * 1000)
         self.events.put({
             "type": "status",
             "frame_seq": self._frame_seq,
@@ -232,6 +283,19 @@ class AcquisitionService:
             "model_ready": model_ready,
             "page_title": title,
             "elapsed_ms": elapsed_ms,
+            "capture_ms": int(timings.get("capture_ms", 0)),
+            "crop_ms": int(timings.get("crop_ms", 0)),
+            "ocr_ms": int(timings.get("ocr_ms", 0)),
+            "publish_ms": int(timings.get("publish_ms", 0)),
+            "ocr_images": int(timings.get("ocr_images", 0)),
+            "ocr_cache_hits": int(timings.get("ocr_cache_hits", 0)),
             "message": message,
             "states": dict(self._states),
         })
+        logger.debug(
+            "Cycle timing: elapsed=%dms capture=%dms crop=%dms ocr=%dms publish=%dms "
+            "ocr_images=%d cache_hits=%d",
+            elapsed_ms, timings.get("capture_ms", 0), timings.get("crop_ms", 0),
+            timings.get("ocr_ms", 0), timings.get("publish_ms", 0),
+            timings.get("ocr_images", 0), timings.get("ocr_cache_hits", 0),
+        )

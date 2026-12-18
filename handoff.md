@@ -1,121 +1,106 @@
 # DCS-OCR Handoff
 
-更新日期：2026-12-16
+更新日期：2026-12-18
 
 ## 1. 项目目标
 
-开发一个部署在 DCS 操作站 Windows 上的便携式只读采集软件：按固定周期截取一个当前组态画面，对固定 ROI 做 PaddleOCR 数值识别，并通过 Modbus TCP Server 提供点位值、有效状态、质量码和数据年龄。首版目标 Windows 10/11 x64、CPU 推理；软件不是控制、保护或安全联锁系统。
+开发部署在 DCS 操作站 Windows 上的便携式只读采集软件：按固定周期截取一个当前组态画面，对固定 ROI 做 PaddleOCR 数值识别，并通过只读 Modbus TCP Server 提供点位值、有效状态、质量码和数据年龄。
+
+首版范围：Windows 10/11 x64、Python 3.10–3.13 开发环境、CPU 推理、单画面、OCR 数值点。软件只做采集和只读发布，不承担控制、保护或安全联锁功能；截图成功不等于 DCS 源点位真实更新成功。
 
 ## 2. 当前进度
 
-- 单画面 MVP 源码、测试、设计文档和构建脚本已存在于 `DCS-OCR/`。
-- 用户下载的 `models/PP-OCRv6_medium_rec/` 已在 Python 3.13 x64 环境中由 PaddleOCR 3.8.0 / PaddleX 3.8.0 / PaddlePaddle 3.2.0 成功加载，并在 CPU 上完成合成图单 ROI 和三 ROI 推理。
-- `DCS-OCR/.venv` 已通过 wheelhouse 离线安装运行及开发依赖；`pip check` 无 broken requirements。
-- `tools/build_portable.ps1` 已成功构建 onedir 包至 `dist/DCS-OCR/`；脚本会收集 `pypdfium2`，复制 `python-bidi`、`pypdfium2`、`opencv-contrib-python` metadata，检查关键文件并在 PyInstaller 非零退出时失败；若发布 EXE 正在运行则阻止覆盖。PyInstaller 临时工作区使用 `.tmp/pyinstaller-work-时间戳/`。
-- 最新便携包（2026-12-16）在仅数值采集版基础上将“使用帮助”移至“截图预览”左侧，源码与冻结EXE顺序检查通过；EXE 45,386,038 bytes，构建任务 b6ceba628 exit 0。发布配置备份与1个日志、5个模型文件哈希核对通过。
-- 默认 `max_publish_delay_ms` 从 900 调整为 2000，以容纳实测约 1004 ms 的采集周期；高级设置默认值、设计文档和发布配置同步更新。
-- 新默认配置变更已通过完整 pytest（`48 passed in 0.84s`）及 `pip check`；隔离 Tk 编辑窗口对数值、新 DI 和旧 Discrete Input DI 的显示/保存检查通过。本轮便携包已重建并核验 EXE 内归档的默认配置生成器及 UI 模块。
-- 默认地址现按点位 ID 计算：协议地址 `20 + 2 × (ID - 1)`，引用号 `40021 + 2 × (ID - 1)`；ID1=40021、ID2=40023。固定槽冲突/越界时提示，不再扫描空闲槽。新点仍为 float32、scale=1。
-- 用户已明确授权重排所有既有点位并统一迁至 FC03，覆盖此前“不迁移”约定。首次加载未标记配置时验证迁移、保留原始 `config.json.pre-id-fc03.bak` 再原子保存，记录 `modbus.address_mapping_version: 1`。数值保留编码/倍率/字序，旧离散 DI 转 float32 0/1；后续手动改地址不会被重复迁移覆盖。迁移冲突/越界则原文件不变。
-- 框选锚点、数值和 DI 的 ROI 时，主窗先最小化；ROI 路径强制按标题唯一匹配并用 `PrintWindow` 截指定窗口，不受 desktop/window 截图来源设置影响。取得图像后先恢复主窗再显示框选窗口；未匹配或多匹配时恢复并报错，不退回桌面截图。预览与周期采集来源逻辑不变。
-- 应用内“使用帮助”提供非模态、可滚动、只读的完整教程，重复点击复用已有窗口。
-- 已增加“重新框选选中点位”按钮，选中后复用指定窗口 ROI 流程，仅替换区域并保存；取消/失败不改配置。双击点位行继续打开参数编辑器。
-- 当前版本仅支持 OCR 数值点；DI 创建按钮、颜色/吸管设置、识别/去抖模块与逐点离散发布已删除，README、设计和开发文档及内置帮助同步移除相关操作说明。
-- load_config 发现旧 color_state 点时先验证剩余数值配置、保存原始字节至 config.json.pre-remove-di.bak 后原子保存；重复导入不同原配置使用编号备份，不覆盖原备份。剩余数值点 ID/ROI/映射/参数不变，清理分支不触发旧 ID 地址迁移。
-- 全局 FC02 Discrete Inputs 与 FC03 40001–40020 状态表保留。发布配置已删除1个DI点（ID8 DI10），保留7个数值点，逐字段与构建前完全一致。完整94项测试、数值Tk编辑保存、语法和pip check通过。
-- 仅数值采集版EXE归档验证无dcs_ocr.di、取色方法、DI按钮和帮助内容；提取冻结config执行删除/备份/二次加载验证通过。1个日志、5个模型及3份发布文档哈希核对通过。
-- 删除前专用备份：`dist/DCS-OCR/config/config.json.pre-remove-di.bak`；完整config/logs备份：`.tmp/remove-di-release-backup-20261216-221302/`；当前保留的最新旧发布回退目录：`.tmp/previous-release-20261216-224227/`。其他较旧 previous-release 目录及可再生成的 PyInstaller 中间目录已清理。数值点ID、地址、ROI和参数均未重排。真实DCS现场验收尚未完成。
-- 清理临时产物：删除16个旧 `pyinstaller-work-*` 构建目录、18个一次性 `.tmp/*.py`/`.ps1` 辅助脚本、10份过期 `previous-release-*` 副本及 pytest 缓存，约释放18.2 GB。保留最新回退包 `.tmp/previous-release-20261216-224227/`、各轮配置/日志备份、离线 wheelhouse、`.venv` 和模型；检查确认保留项完整。
-- `.venv` 当前约0.87 GB、Python 3.13.15，`pip check` 通过。便携版运行不依赖它；源码测试和重建需要依赖环境。构建脚本使用 PATH 中的 `python`，打包时需先将 `.venv\Scripts` 放到 PATH 前端。
-- 当前发布程序按钮顺序为“使用帮助”在“截图预览”左侧，见上方构建记录；DI 移除发布数据备份继续保留于 `.tmp/remove-di-release-backup-20261216-221302/`。
-- 按 ID 固定 FC03 地址版已构建（任务 b10ed6c2b，exit 0）；EXE 45,393,121 bytes。EXE PYZ 提取执行验证 ID1/ID2 地址、旧数值/DI 迁移、原始备份和二次加载幂等，帮助包含 40001–40020 逐项点表。
-- 发布配置当前 0 个点位；仅新增 `address_mapping_version: 1`，其余配置与构建前一致。原始配置在 `dist/DCS-OCR/config/config.json.pre-id-fc03.bak`，旧配置与普通备份另保留于 `.tmp/id-fc03-release-backup-20261216-213423/config/`；1 个日志及 5 个模型文件哈希一致，发布文档与源码一致。全量98项测试、语法和pip check通过；真实 DCS/Modbus 现场验收未进行。
-- 本轮独立审查因指定模型不在可用注册表而未启动，只有作者自查及自动验证，不声称独立审查通过。
+- 单画面 MVP 源码、测试、设计文档、模型准备脚本和便携构建脚本均已完成。当前版本仅支持 OCR 数值点；旧 DI（颜色/吸管/去抖）功能已全部移除。
+- `.venv` 为 Python 3.13.15 x64，已安装 PaddlePaddle 3.2.0、PaddleOCR 3.8.0、PaddleX 3.8.0、NumPy 2.3.5、OpenCV 4.10.0、pytest 9.2.0、PyInstaller 6.22.3；此前 `pip check` 通过。
+- 2026-12-18 已实现 ROI 像素缓存与分段计时：锚点和点位 ROI 像素与上次完全一致时跳过 OCR，复用上次 `(text, score)`；仅首次或变化的 ROI 送入 `recognize_many`；OCR 异常不写缓存并下轮重试；锚点变化仍触发重新确认。
+- 现场运行反馈（7 个点位、medium 模型）：状态栏约“送识别 7、缓存命中 0”，OCR 约 3000 ms。说明该画面各点位数值每轮都在变化，缓存几乎不减少工作量；主要耗时仍是 CPU OCR 推理。
+- 2026-12-18 已新增官方轻量模型 `models/PP-OCRv6_small_rec/`（保留 `models/PP-OCRv6_medium_rec/` 原目录不动）；UI“高级设置 → 识别模型”可选择 `models/` 下的完整模型目录，保存后停止并重新启动采集生效。
+- 合成 ROI 基准（开发机 i5-10210U、4 核 8 线程，CPU）：`small` 批量 8 张约 323–387 ms、单张约 53–70 ms；`medium` 批量 8 张约 3.6–3.8 s、单张约 0.6 s。合成中文锚点“运行系统”、负数、小数点样本上两模型输出一致且置信度 1.0；真实 DCS 画面上的 `small` 准确率与耗时尚未验收。
+- 最新发布包 `dist/DCS-OCR/`（2026-12-18 21:07）已构建：EXE 45,391,348 bytes、发布目录约 805 MB，包含 medium 与 small 两套模型；上一版备份在 `.tmp/previous-release-20261218-210731/`。主界面按钮依次为“启动采集、停止采集、框选画面锚点、框选添加数值点、重新框选选中点位、删除选中点位、高级设置、截图预览、使用帮助、关于”；“关于”弹窗显示“名称: DCS-OCR / 版本: v0.1.0 / 地址: https://github.com/lixi523/DCS-OCR / 作者：”及 `docs/二维码.png` 二维码图片（打包到 `_internal/docs/二维码.png`），宽度 392（原 560 的 70%），已删除弹窗内“关闭”按钮；帮助与关于弹窗均相对主窗口居中。全量测试 `101 passed`。
+- 最新发布配置仍默认使用 `PP-OCRv6_medium_rec`，未在未验收前改为 small；仓库内 `dist/DCS-OCR/config/config.json` 为 7 个点位、`interval_ms=2000`、`max_publish_delay_ms=5000`、`stale_timeout_ms=5000`。重建后配置和日志与备份哈希一致。
+- 真实 DCS 现场完整验收（截图场景、数值准确率、Modbus 互通、长时运行、干净离线目标机）尚未完成。
 
 ## 3. 已完成修改
 
-- 新建 `DCS-OCR/` 项目，包含 Tkinter UI、Win32 截图、OCR/DI、周期采集、质量状态、快照和只读 Modbus TCP Server。
-- 支持点位 ROI、页面锚点、识别阈值/范围、DI 颜色和去抖、采集周期/超时、Modbus 地址/数据类型/字节序等配置。
-- 提供模型准备脚本 `tools/prepare_model.ps1` 与便携打包脚本 `tools/build_portable.ps1`。
-- 本轮在 `.tmp/wheelhouse-py313-20261215-231306/` 下载 73 个运行 wheel，并通过 `pip install --no-index --find-links` 离线安装；开发测试/打包 wheel 位于 `.tmp/wheelhouse-dev-py313-20261215-232300/`。
-- `tools/build_portable.ps1` 显式收集 `pypdfium2`，并复制 `python-bidi`、`pypdfium2`、`opencv-contrib-python` metadata。PaddleX 在创建文字 predictor 时会初始化 PDF reader，并通过 `importlib.metadata` 检查这三项；前两次发布缺少相应 metadata/模块，导致 OCR 未就绪。
-- 2026-12-16 调整默认/高级设置 `max_publish_delay_ms` 为 2000 ms；在 `tests/test_config.py` 增加默认延迟回归测试，并更新 `docs/设计方案.md` 示例。现有发布配置只修改该延迟字段，保留 anchor、point、Modbus 等用户设置。
-- 2026-12-16 新增 `src/dcs_ocr/tray.py`，使用 pystray 创建双击恢复、右键显示/退出菜单；托盘线程通过队列请求 Tk 主线程处理。关闭主窗改为隐藏；退出菜单停止采集和 Modbus 后退出。
-- 锚点、数值和 DI 选区前最小化主窗，延迟 200 ms 截图；框选完成/取消及截图异常路径恢复主窗。`README.md` 已说明新交互。
-- 2026-12-16 新点位默认配置改为统一 Holding Registers/FC03 float32 地址策略：协议地址从 20 开始、步长 2，对应引用号从 40021 开始；scale=1；minimum/maximum 默认 IEEE-754 float32 有限范围；有效/质量/年龄地址按主地址加 1000/2000/3000。DI 新点也走此映射，ON/OFF float32 值为 1.0/0.0。未自动迁移已有配置；旧 Discrete Input 与 Input Register 映射保持兼容。
+- Tkinter UI、Win32 截图、OCR 封装、周期采集、质量状态、快照、只读 Modbus TCP Server（FC1/2/3/4，拒绝写功能码）、系统托盘与“使用帮助”。
+- 框选锚点/数值点及“重新框选选中点位”时主窗先最小化，按窗口标题唯一匹配并 `PrintWindow` 截取指定窗口，取得图像后恢复主窗；未匹配或多匹配报错，不回退桌面截图。周期采集/预览仍遵循 `desktop/window` 截图来源。
+- 仅数值点版本：新点默认 Holding Registers/FC03、float32、`scale=1`，主地址按 `40021 + 2 × (ID - 1)`，有效/质量/年龄为 `+1000/+2000/+3000`。首次加载旧配置迁移至 FC03 并备份为 `config.json.pre-id-fc03.bak`，记录 `address_mapping_version: 1`；旧 `color_state` 点加载时备份 `config.json.pre-remove-di.bak` 后删除，保留数值点字段与映射不变。
+- 全局 FC02 Discrete Inputs 和 FC03 Holding Registers 40001–40020 状态表保留；`max_publish_delay_ms` 默认调到 2000（现场随后在发布配置中改为 5000）。
+- 2026-12-18 ROI 缓存与分段计时：`AcquisitionService._ocr_cache` 以锚点/点位语义键保存图像签名与识别结果；状态事件新增 `capture_ms`、`crop_ms`、`ocr_ms`、`publish_ms`、`ocr_images`、`ocr_cache_hits`；状态栏显示分段耗时、送识别图像数和缓存命中数；调试日志记录 `Cycle timing`。
+- 2026-12-18 新增 `models/PP-OCRv6_small_rec/`（`inference.json` 208,004 bytes、`inference.pdiparams` 21,074,618 bytes、`inference.yml` 150,579 bytes；权重 SHA256 `406e1e689c9a7fbb04178007a3fe10cf852afe7bf8bb3bc6dbb9d532b13bd907`）。
+- `tools/prepare_model.ps1` 支持 `-ModelName PP-OCRv6_medium_rec|PP-OCRv6_small_rec|PP-OCRv6_tiny_rec`，目标目录已存在时拒绝覆盖；`tools/build_portable.ps1` 会校验并按 `models/` 相对路径登记所有模型文件，若存在 small 目录则强制检查包内 small 模型文件。
+- UI“高级设置 → 识别模型”列出同时含 `inference.json` 和 `inference.pdiparams` 的模型目录；切换后写入 `recognition.model_name` 与 `recognition.model_dir`，需重新启动采集生效。
+- UI 按钮顺序调整为“启动采集、停止采集、框选画面锚点、框选添加数值点、重新框选选中点位、删除选中点位、高级设置、截图预览、使用帮助、关于”，原“停止”改为“停止采集”、原“添加数值点”改为“框选添加数值点”；新增“关于”弹窗（名称、带 v 前缀的版本、GitHub 地址、作者标签及 `docs/二维码.png` 二维码图片），标题和版本读取 `dcs_ocr.__version__`。
+- 文档同步：`README.md`、`docs/设计方案.md`、`docs/开发与打包.md`、内置 `HELP_TEXT` 已说明 ROI 缓存、分段计时、模型准备参数和模型切换及回退注意事项。
 
 ## 4. 关键文件
 
-- `DCS-OCR/src/dcs_ocr/launcher.py`：应用启动入口。
-- `DCS-OCR/src/dcs_ocr/ui.py`：配置与运行界面。
-- `DCS-OCR/src/dcs_ocr/service.py`：周期截图、识别、结果快照链路。
-- `DCS-OCR/src/dcs_ocr/capture.py`：Windows 桌面/窗口截图。
-- `DCS-OCR/src/dcs_ocr/recognition.py`：PaddleOCR `TextRecognition` 封装。
-- `DCS-OCR/src/dcs_ocr/di.py`：颜色状态识别。
-- `DCS-OCR/src/dcs_ocr/modbus.py`：只读 Modbus TCP Server，FC1/2/3/4。
-- `DCS-OCR/src/dcs_ocr/config.py`：默认配置与校验；模型默认路径为 `models/PP-OCRv6_medium_rec`。
-- `DCS-OCR/requirements-runtime.txt`、`DCS-OCR/requirements-dev.txt`：运行/开发依赖。
-- `DCS-OCR/docs/设计方案.md`、`DCS-OCR/docs/开发与打包.md`：方案、安装和现场验收说明。
-- `DCS-OCR/models/PP-OCRv6_medium_rec/`：用户下载模型。
-- `DCS-OCR/tools/build_portable.ps1`：PyInstaller onedir 发布流程。
+- `src/dcs_ocr/service.py`：周期截图、ROI 裁剪、OCR 像素缓存、分段计时、画面确认、质量状态和快照发布。
+- `src/dcs_ocr/ui.py`：配置界面、高级设置（发布延迟/点位超时/锚点置信度/识别模型）、状态栏、帮助窗口、托盘交互。
+- `src/dcs_ocr/recognition.py`：PaddleOCR `TextRecognition` 封装，批量 `predict`。
+- `src/dcs_ocr/capture.py`：Windows 桌面/指定窗口 `PrintWindow` 截图。
+- `src/dcs_ocr/config.py`：默认配置、校验、旧配置迁移/删除 DI 备份、模型默认路径。
+- `src/dcs_ocr/modbus.py`、`src/dcs_ocr/snapshot.py`、`src/dcs_ocr/quality.py`：只读 Modbus Server、寄存器编码与状态快照、数值解析/质量码。
+- `src/dcs_ocr/tray.py`、`src/dcs_ocr/launcher.py`：托盘与启动入口（冻结 EXE 的 DLL 搜索路径配置）。
+- `models/PP-OCRv6_medium_rec/`：原 medium 模型（不得覆盖或删除）。`models/PP-OCRv6_small_rec/`：新增 small 模型。
+- `tools/build_portable.ps1`：PyInstaller onedir 便携打包脚本；`tools/prepare_model.ps1`：模型下载/准备脚本。
+- `tests/`：`test_service.py`（含新增 4 项缓存/计时测试）、`test_ui_lifecycle.py`（含模型选择辅助测试）等。
+- `docs/设计方案.md`、`docs/开发与打包.md`、`README.md`、`dist/DCS-OCR/`：设计与使用文档、最新发布包。
+- `.tmp/previous-release-20261218-200748/`：最新回退发布包；`.tmp/previous-release-20261218-194336/` 为再上一版备份。
 
 ## 5. 不能动的边界
 
-- 保留用户下载的 `DCS-OCR/models/PP-OCRv6_medium_rec/` 模型文件；不得清除、覆盖或重新下载，除非用户明确要求。
-- 不要删除不完整的 `.venv`、`.tmp` 或其他现有文件作为“清理”；需要重建时先确认其内容与目标路径。
-- 功能开发及发布内容限定在 `DCS-OCR/`，不要把 DCS 专用代码挪进 PaddleOCR 通用库。
-- 不要将软件描述成可控制 DCS、保证源数据实时、或可用于安全联锁。
-- 不要把截图成功等同于源点位真实更新成功。
+- 保留 `models/PP-OCRv6_medium_rec/` 原文件；不得清除、覆盖或重新下载该模型，除非用户明确要求。新增或切换模型前需保留原目录以便回退；`tiny` 模型目前未获得下载授权。
+- 不得删除或覆盖用户已有的 `.venv`、`.tmp`、发布配置、日志和备份；需要清理或重建前先核对路径与内容。重建发布包前确认目标 `DCS-OCR.exe` 未运行，并保留目标机原 `config/` 与 `logs/`。
+- 功能开发与发布内容限定在本项目内，不要把 DCS 专用代码放入 PaddleOCR 通用库。
+- 不得将软件描述为可控制 DCS、保证源数据实时或可用于安全联锁；不得把“截图成功”等同于源点位真实更新。
+- 不得在未用真实 DCS 画面验证准确率前，将发布配置默认模型从 medium 改为 small/tiny；模型切换必须保留回退路径。
+- 不恢复已移除的 DI/颜色/吸管/去抖功能；不改动既有 Modbus 寄存器全局表、点位地址迁移和只读语义，除非用户明确授权。
+- 现场只能发布完整 `dist/DCS-OCR/` 目录，不能复制 `build` 或仅复制 EXE；不要把发布程序改成运行时联网下载模型。
 
 ## 6. 已经否掉的方案
 
-- 首版不做多画面自动轮巡；仅采集一个配置画面，轮巡留待后续阶段。
-- 首版不使用 Modbus Client 主动写远端 Server；当前只读 Modbus TCP Server，写功能码拒绝。
-- DI 首选 ROI 颜色/图形变化识别，不将纯视觉 DI 当 OCR 文字处理。
-- 固定 ROI 首版只需识别模型，不需要整屏文本检测模型。
-- 不在运行中的发布程序联网下载模型；模型与运行依赖应随包携带。
-- Windows 7 未纳入当前受支持首版；不能假定重新打包即可支持 Win7。
-- 设计文档提到过 PySide6/Modbus 库作为建议，但实际实现为 Tkinter 和项目内 Modbus 代码；后续以代码为准，勿误认为建议已落地。
+- 首版不做多画面自动轮巡，只采集一个配置画面。
+- 不使用 Modbus Client 主动写远端 Server；当前只读 Server，写功能码拒绝。
+- 不再使用 DI 颜色/图形识别、吸管取色和去抖模块（整套 DI 已移除）。
+- 固定 ROI 首版不做整屏文字检测，只需要识别模型。
+- 不在运行中的发布程序联网下载模型；模型随发布包携带。
+- Windows 7 不纳入受支持首版，不能假定重新打包即可支持 Win7。
+- 设计文档中曾提过 PySide6/第三方 Modbus 库作为建议，但实际实现为 Tkinter 和项目内 Modbus 代码，后续以代码为准。
+- 仅靠调大 `max_publish_delay_ms` 不提高更新速度，只放宽超期判无效门限；不能把它当性能优化。
+- 通过对 ROI 裁得更紧来降低 OCR 时间不可行：识别预处理会把每张图最小输入宽度固定到 320，成本主要取决于送识别图像数量与模型本身。
+- 在当前 7 个点位每轮都变化的场景下，单靠像素缓存无法进一步提高速度，必须减少每张图的推理成本（换轻量模型、调线程或后续专用识别方案）。
 
 ## 7. 当前风险点
 
-- 用户打开 `build` 中间产物时出现 `Failed to load Python DLL ... build\\DCS-OCR\\_internal\\python313.dll`。该构建路径没有 `_internal` 运行时文件；应完整复制 `dist/DCS-OCR/`，不能复制 `build`。完整发布目录在仅含 Windows 系统路径的 `PATH` 下通过启动检查，且随包 `python313.dll` 可加载。
-- 本轮发布目录为 783,869,157 bytes，点位默认配置版 EXE 为 45,383,948 bytes；目标仍限定为 Windows 10/11 x64。
-- 实测 GUI 截图状态曾显示“截图 OK、画面 OK、OCR 就绪”，但采集耗时 1004 ms 超过原 900 ms 门限，点位质量码为 7（延迟）。门限已调整至 2000 ms，尚未通过新版 GUI 采集验证。
-- 重建前日志还记录数值点 `tag2` 多轮被拒绝，原因是 OCR 结果未包含恰好一个数值；门限放宽后仍需验证点位 ROI/实际画面 OCR。日志现已随配置恢复，当前尾部时间为 2026-12-16 02:23:57，属于旧版运行记录。
-- 上轮托盘版 GUI 启动已验证；本轮完成隔离 Tk 点位编辑/保存及 EXE 归档默认配置检查，未启动实际 DCS 采集。托盘、框选及真实点位读取的现场 GUI 验收仍待完成。
-- Win32 `PrintWindow`/桌面截图对 DCS 前台、被遮挡、最小化、DPI、弹窗、锁屏和 RDP 场景的行为未实机验证。
-- OCR 数值准确率、小数点/负号、特殊字体、颜色 DI 阈值、抖动与点位周期负荷仍需用实际 DCS 样本校准；合成图推理不能替代现场准确率验证。
-- Modbus 互通、寄存器映射、网络绑定与防火墙规则需接收端验证。
-- 发布目录大小已记录；运行库再分发许可、现场部署和目标机验收尚未完成。
+- 真实 DCS 上 `PP-OCRv6_small_rec` 的准确率未知：必须用现场 7 个点位（含负号、小数点、边界值）和中文锚点“运行系统”逐项核对；出现误识别、锚点失配或跳变时立即切回 medium。
+- 当前 7 个点位每轮像素都变化，缓存命中为 0；“送识别 7、缓存命中 0”来自用户现场反馈，锚点是否也变化未单独记录。若换 small 后耗时仍不理想，还需测目标机 CPU 核数、推理线程配置和每轮实际送识别图像数。
+- 当前发布配置 `max_publish_delay_ms=5000`、`stale_timeout_ms=5000`、`interval_ms=2000`。切换 small 后周期可能降到远低于 1 s，需重新评估这三个值（例如恢复更严格的发布延迟并给超时留余量），避免门限过宽或边界抖动。
+- 开发环境 `.venv\Lib\site-packages\__editable__.dcs_ocr-0.1.0.pth` 目前指向旧路径 `D:\Documents\Code\PaddleOCR-main\DCS-OCR\src`，直接运行 pytest 可能报 `ModuleNotFoundError: dcs_ocr`。本轮测试使用 `$env:PYTHONPATH='src'`；新窗口可继续这样跑，或在确认安全后用 `.venv\Scripts\python.exe -m pip install -e ".[dev]"` 修正可编辑安装。完整 pytest 在受限沙箱下可能因临时目录权限失败，必要时在可写临时目录或放开沙箱权限下运行。
+- `tools/prepare_model.ps1` 使用 PowerShell `Invoke-WebRequest`；当前机器沙箱环境下该调用出现 TLS `SEC_E_NO_CREDENTIALS`，本轮 small 模型通过 Python `urllib` 下载。若后续用脚本准备其他模型失败，先检查网络/TLS 或使用 Python 下载并核对官方 archive SHA256。
+- 现场 GUI 托盘、框选最小化恢复、真实 DCS 截图（前台/遮挡/最小化/DPI/RDP/弹窗）仍未完成实机验收；OCR 准确率、颜色/字体、长时间运行内存句柄和失败恢复仍需现场确认。
+- Win32 `PrintWindow`/桌面截图行为、Modbus 网络绑定/防火墙/接收端互通、干净离线 Windows 10/11 x64 目标机运行时依赖和运行库再分发许可尚未完成。
+- 发布目录约 805 MB（两套模型），需确认目标机磁盘与复制完整性；模型来源/许可归档仍需补齐。
 
 ## 8. 已经跑过的测试
 
-- 本机 `.venv` 为 Python 3.13.15 x64；已安装 PaddlePaddle 3.2.0、PaddleOCR 3.8.0、PaddleX 3.8.0、NumPy 2.3.5、OpenCV 4.10.0、pytest 9.2.0、PyInstaller 6.22.3。
-- 离线安装后 `pip check`：`No broken requirements found`。
-- 先前完整 pytest：`23 passed in 0.75s`（新增延迟门限回归测试之前）。
-- CPU 合成图推理：`123.45`、`-12.50`、`0.08` 三个 ROI 均精确匹配；置信度约为 `0.999998`、`0.999996`、`0.999984`，模型加载及 batch 总用时约 6.5 秒。该检查只验证推理链路，不代表真实 DCS 准确率。
-- PyInstaller 完整构建成功；发布目录 `dist/DCS-OCR/` 含 EXE、模型、README、设计文档、开发打包文档、`release-dependencies.txt` 和 `model-manifest.sha256`。
-- 发布包内 5 个模型文件的 SHA256 与源模型逐一一致；权重 SHA-256 为 `1b01c79a914587933f615569e75de54f2e638ebb5d3f3b3c1b38c24ede8c7319`。
-- 最新发布目录包含并从其 `_internal` 成功读取 `python_bidi-0.6.12.dist-info`、`pypdfium2-5.15.2.dist-info`、`opencv_contrib_python-4.10.0.84.dist-info`；`cv2`、`pypdfium2`、PaddleOCR、PaddleX 模块也均从发布目录加载。
-- 使用发布目录依赖与包内模型创建 CPU predictor 成功；合成图 `123.45` 识别成功，置信度 `0.999998`。这是 Python 3.13 探针直接加载发布目录模块的验证，未通过 GUI frozen EXE 按钮触发。
-- 最新完整 pytest：`48 passed in 0.84s`，覆盖托盘单击/双击、选区恢复、float32 默认范围/倍率、两寄存器地址步进、状态偏移、DI float32 发布及旧 DI 配置兼容。
-- `pip check`：`No broken requirements found`。`pystray 0.19.5` 和 Pillow 从虚拟环境导入成功。
-- 2026-12-16 点位默认配置版便携包构建成功；EXE `dist/DCS-OCR/DCS-OCR.exe` 为 45,383,948 bytes。构建前的配置目录和日志已备份到 `.tmp/point-defaults-release-backup-20261216-121133/`，构建后 `config.json`、`config.json.bak` 和日志的 SHA256 与备份一致；没有迁移已有点位。
-- 新版 `_internal` 含 `pystray/_win32.py`、`pystray/_util/win32.py`、`pystray-0.19.5.dist-info` 以及 OCR predictor 所需三个依赖 metadata；发布目录内 5 个模型文件 SHA256 与源模型相符。
-- 从最终 EXE 的 PYZ 归档读取 `dcs_ocr.config` 并执行其默认映射生成器：float32、倍率 1、21/23 主地址及 1000/2000/3000 状态偏移检查通过；归档 UI 模块引用新默认生成器及 float32 范围常量。隔离 Tk 数值、新 DI、旧 DI 编辑窗口显示和保存检查通过；实际 DCS GUI 采集未运行。
-- 上次旧版采集日志：2026-12-16 02:16 的 `TF_tag1` 与 02:23 的 `tag2` 多次报 `OCR result must contain exactly one numeric value`。该日志在重建前产生，不能视为新门限下结果。
-- 冻结 EXE 隐藏窗口在受限 PATH 下启动后保持运行 10 秒，冒烟检查通过。
-- 构建脚本占用保护已验证：发布 EXE 运行时重建会被拒绝，避免覆盖正在运行的包。
+- 最新全量 pytest（2026-12-18，新增按钮重排和“关于”弹窗测试后）：`101 passed`。此前 ROI 缓存版本为 `98 passed`；本轮测试需通过 `PYTHONPATH=src` 指向源码。
+- ROI 缓存测试覆盖：全部 ROI 未变化时 OCR 调用次数不增加且结果有效；仅一个点位变化时只送该点；锚点变化触发重新确认、失配使点位质量码 4、恢复后重新有效；OCR 异常不写缓存并下轮重试；状态事件包含分段耗时、送识别数和缓存命中数。
+- 模型选择测试覆盖：`_apply_model_choice` 更新 `recognition.model_name/model_dir`；`_available_models` 只列出同时含 `inference.json` 和 `inference.pdiparams` 的目录；帮助文本包含识别模型说明。
+- 按钮/关于弹窗测试覆盖：操作栏按钮顺序与文本、原“添加数值点”不再出现、“关于”弹窗标题与名称/版本/GitHub/作者标签、二维码路径与图片加载引用及关闭按钮。
+- 合成 ROI 基准（本机 i5-10210U、4 核 8 线程）：`small` 8 张约 323–387 ms、1 张约 53–70 ms；`medium` 8 张约 3.6–3.8 s、1 张约 0.6 s。合成中文锚点“运行系统”、`-12.50`、`0.08`、`1234.5`、`987.6`、`45.67` 两模型均识别正确，置信度约 1.0；仅证明推理链路，不代表真实 DCS 准确率。
+- 现场已运行过的 medium 版本反馈：7 个点位、状态栏“送识别 7、缓存命中 0”、OCR 约 3000 ms；该记录来自用户描述，日志未在本机保存（本地 `dist/DCS-OCR/logs/dcs-ocr.log` 仍是 2026-12-16 旧记录）。
+- 便携构建：2026-12-18 20:07 构建成功；EXE 45,389,838 bytes、发布目录 805,333,724 bytes；上一版备份 `.tmp/previous-release-20261218-200748/`。构建后核对 `config` 与日志 SHA256 与备份一致；`model-manifest.sha256` 8 个模型文件与打包/源文件逐一匹配；冻结 PYZ 中 `dcs_ocr.ui` 含“识别模型”选择相关字节码常量。
+- 历史发布核验：冻结 EXE 隐藏窗口启动 10 秒冒烟、`_internal` 依赖/三维 metadata、模型 SHA256、旧配置迁移/删除 DI 备份、Modbus 单元测试、托盘/选区生命周期测试等此前均通过（详见旧 handoff 与 `tests/`）。
 
 ## 9. 下一步计划
 
-1. 在新版 GUI 中验收托盘交互：关闭按钮隐藏到托盘、双击恢复、右键“显示窗口”和“退出”；验证锚点/数值点/已有点位重新框选时最小化且完成/取消后恢复。
-2. 点击“启动采集”，确认状态是否保持“截图 OK / 画面 OK / OCR 就绪”，耗时不超过 2000 ms，且点位质量码为 0 并更新数值。
-3. 若点位仍无效，检查运行新版产生的新日志和数值 ROI；区分延迟质量码 7、OCR 解析失败（必须恰好一个数值）、置信度/范围失败。当前恢复日志是旧版运行记录。
-4. 在真实 DCS 样本上验证数值识别，并在干净离线 Windows 10/11 x64 目标机验证模型加载、日志和运行库依赖；合成图不能代替准确率验收。
-5. 在真实操作站验证截图场景、数值识别、Modbus 地址/编码和长时间运行；完成运行库再分发许可与模型来源/许可归档，单列 Win7 结论（当前不支持）。
+1. **现场试跑 small**：备份目标机 `config/` 后用最新 `dist/DCS-OCR/` 覆盖程序目录；停止采集，在“高级设置 → 识别模型”选择 `PP-OCRv6_small_rec` 并应用，重新启动采集。记录状态栏 OCR 耗时、送识别图像数/缓存命中数、各点位值、锚点匹配情况和质量码。
+2. **准确率与耗时验收**：逐点比对 7 个点位在静态、变化、负号、小数点、边界值及告警颜色下的识别结果；若 small 全部正确且耗时满足要求，再决定是否将发布配置默认模型改为 small 并同步文档/帮助；若出现任一错误或锚点失配，切回 `PP-OCRv6_medium_rec`，不要改配置默认值。
+3. 若 small 速度仍不够或准确率不可接受：确认目标机 CPU 物理核/逻辑核与使用需求，评估设置 `cpu_threads`（Paddle 静态推理默认 10 线程可能过订阅）；随后可在获得明确授权后评估 `PP-OCRv6_tiny_rec`，或基于真实 DCS 样本做专用数字识别/模型微调。
+4. 根据新周期调整采集参数：测试 small 下实际周期，评估 `interval_ms=2000`、`max_publish_delay_ms=5000`、`stale_timeout_ms=5000` 是否应恢复更严格值并保留超时余量。
+5. 继续现场验收：托盘交互、锚点/点位重新框选、遮挡/最小化/DPI/RDP/弹窗截图、Modbus FC1/2/3/4 互通与地址编码、防火墙绑定、长时间稳定性、干净离线 Windows 10/11 x64 目标机运行库与许可归档。
 
 ## 10. 新窗口启动提示词
 
-请先阅读本 handoff 和 README。当前仅支持数值点，DI整套功能已移除；旧color_state点加载时专用备份后删除，数值点字段不变，不重排。保留全局FC02和40001–40020状态表。数值点默认40021+2*(ID-1)，双击编辑参数、重新框选只改ROI。历史关于DI/吸管/去抖的文档与备份不再代表当前功能，不恢复这些功能。发布清理和哈希验证结果以当前进度段为准。
+请先阅读本 handoff 和 README。当前仅支持 OCR 数值点，DI 功能已移除且不恢复；全局 FC02 与 FC03 40001–40020 状态表保留，数值点默认 `40021 + 2 × (ID - 1)`，旧配置迁移与 `config.json.pre-*` 备份不可覆盖。当前已实现 ROI 像素缓存和分段计时，但现场 7 个点位每轮都在变化（用户反馈“送识别 7、缓存命中 0”，OCR 约 3000 ms）；已新增官方 `PP-OCRv6_small_rec` 模型、UI 模型选择入口并重建最新 `dist/DCS-OCR/`（含 medium 和 small），但 small 尚未经过真实 DCS 准确率验收，发布配置仍默认 medium。请先确认目标机现场试跑 small 的准确率、OCR 耗时和目标机 CPU 信息；未经验证不得把 small 设为默认，不得删除/覆盖 medium 模型、用户配置、日志或 `.venv`/`.tmp` 备份。需要重建发布包时先把 `.venv\Scripts` 放到 PATH 前端并运行 `tools\build_portable.ps1`；测试使用 `PYTHONPATH=src` 的 `python -m pytest`。构建/配置/寄存器等以当前进度和最新测试结果为准。

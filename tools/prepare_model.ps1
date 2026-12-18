@@ -1,14 +1,19 @@
+param(
+    [ValidateSet("PP-OCRv6_medium_rec", "PP-OCRv6_small_rec", "PP-OCRv6_tiny_rec")]
+    [string]$ModelName = "PP-OCRv6_medium_rec"
+)
+
 $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$modelDirectory = Join-Path $projectRoot "models\PP-OCRv6_medium_rec"
+$modelDirectory = Join-Path $projectRoot "models\$ModelName"
 if (Test-Path -LiteralPath $modelDirectory) {
     throw "Model directory already exists; remove or rename it before preparing a new copy: $modelDirectory"
 }
 $modelsRoot = Join-Path $projectRoot "models"
-$archivePath = Join-Path $modelsRoot "PP-OCRv6_medium_rec_infer.tar"
-$extractPath = Join-Path $modelsRoot "_extract_ppocrv6_medium_rec"
-$modelUrl = "https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/PP-OCRv6_medium_rec_infer.tar"
+$archivePath = Join-Path $modelsRoot "${ModelName}_infer.tar"
+$extractPath = Join-Path $modelsRoot "_extract_$ModelName"
+$modelUrl = "https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/${ModelName}_infer.tar"
 
 New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
 try {

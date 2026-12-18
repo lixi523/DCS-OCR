@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_all
 from PyInstaller.utils.hooks import copy_metadata
 
-datas = [('models', 'models')]
+datas = [('models', 'models'), ('docs/二维码.png', 'docs')]
 binaries = []
 hiddenimports = []
 datas += copy_metadata('python-bidi')

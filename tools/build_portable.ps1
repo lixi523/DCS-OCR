@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $pythonVersion = python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
@@ -11,6 +11,8 @@ python -c "import paddle, paddleocr, paddlex, PyInstaller"
 if ($LASTEXITCODE -ne 0) { throw "PaddlePaddle, PaddleOCR, PaddleX and PyInstaller must be installed in the build environment" }
 
 $modelDirectory = Join-Path $projectRoot "models\PP-OCRv6_medium_rec"
+$modelsRoot = Join-Path $projectRoot "models"
+$smallModelDirectory = Join-Path $projectRoot "models\PP-OCRv6_small_rec"
 $releaseDirectory = Join-Path $projectRoot "dist\DCS-OCR"
 $runningRelease = Get-Process -Name "DCS-OCR" -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path.StartsWith($releaseDirectory, [System.StringComparison]::OrdinalIgnoreCase) }
@@ -53,6 +55,7 @@ try {
         --copy-metadata opencv-contrib-python `
         --copy-metadata pystray `
         --add-data "models;models" `
+        --add-data "docs\二维码.png;docs" `
         src\dcs_ocr\launcher.py
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
 
@@ -65,10 +68,11 @@ try {
     python -m pip freeze | Out-File -LiteralPath (Join-Path $builtReleaseDirectory "release-dependencies.txt") -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw "Failed to write dependency manifest" }
     $manifestPath = Join-Path $builtReleaseDirectory "model-manifest.sha256"
-    Get-ChildItem -LiteralPath $modelDirectory -Recurse -File |
+    Get-ChildItem -LiteralPath $modelsRoot -Recurse -File |
+        Where-Object { $_.Name -ne ".gitkeep" } |
         Sort-Object FullName |
         ForEach-Object {
-            $relativePath = $_.FullName.Substring($modelDirectory.Length + 1)
+            $relativePath = $_.FullName.Substring($modelsRoot.Length + 1)
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $relativePath"
         } | Out-File -LiteralPath $manifestPath -Encoding utf8
@@ -80,17 +84,31 @@ try {
         "_internal\vcruntime140.dll",
         "_internal\vcruntime140_1.dll",
         "_internal\paddle\base\libpaddle.pyd",
+        "_internal\paddle\libs\common.dll",
+        "_internal\paddle\libs\phi.dll",
+        "_internal\paddle\libs\mklml.dll",
+        "_internal\paddle\libs\mkldnn.dll",
         "_internal\pypdfium2\__init__.py",
         "_internal\pystray\_win32.py",
+        "_internal\docs\二维码.png",
         "_internal\models\PP-OCRv6_medium_rec\inference.json",
         "_internal\models\PP-OCRv6_medium_rec\inference.pdiparams",
         "release-dependencies.txt",
         "model-manifest.sha256"
     )
+    if (Test-Path -LiteralPath $smallModelDirectory -PathType Container) {
+        $requiredReleaseFiles += @(
+            "_internal\models\PP-OCRv6_small_rec\inference.json",
+            "_internal\models\PP-OCRv6_small_rec\inference.pdiparams"
+        )
+    }
     foreach ($relativePath in $requiredReleaseFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $builtReleaseDirectory $relativePath) -PathType Leaf)) {
             throw "Portable release is incomplete; required file is missing: $relativePath"
         }
+    }
+    if (-not (Get-ChildItem -LiteralPath (Join-Path $builtReleaseDirectory "_internal\numpy.libs") -Filter "*.dll" -File | Select-Object -First 1)) {
+        throw "Portable release is incomplete; NumPy native DLLs are missing from _internal\numpy.libs"
     }
     $metadataDirectory = Join-Path $builtReleaseDirectory "_internal"
     foreach ($metadataPattern in @("python_bidi-*.dist-info", "pypdfium2-*.dist-info", "opencv_contrib_python-*.dist-info", "pystray-*.dist-info")) {
