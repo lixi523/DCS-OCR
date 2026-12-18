@@ -448,7 +448,7 @@ def test_about_dialog_displays_version_url_author_and_qr(monkeypatch, tmp_path):
     assert ("geometry", "392x330+404+275") in windows[0].calls
     texts = [widget.kwargs.get("text", "") for widget in labels]
     assert "名称: DCS-OCR" in texts
-    assert "版本: v0.1.0" in texts
+    assert "版本: v0.1.1" in texts
     assert "地址: https://github.com/lixi523/DCS-OCR" in texts
     assert "作者：" in texts
     assert opened == [qr_path]
@@ -598,6 +598,64 @@ def test_model_choice_updates_recognition_config():
         "model_name": "PP-OCRv6_small_rec",
         "model_dir": "models/PP-OCRv6_small_rec",
     }
+
+
+def test_log_widget_retains_only_latest_lines(monkeypatch):
+    from dcs_ocr import ui
+
+    class FakeLog:
+        def __init__(self):
+            self.lines = []
+            self.state = "normal"
+
+        def configure(self, **kwargs):
+            if "state" in kwargs:
+                self.state = kwargs["state"]
+
+        def insert(self, index, value):
+            assert index == "end"
+            self.lines.extend(value.splitlines())
+
+        def index(self, index):
+            assert index == "end-1c"
+            return f"{len(self.lines) + 1}.0"
+
+        def delete(self, start, end):
+            assert start == "1.0"
+            count = int(end.split(".")[0]) - 1
+            del self.lines[:count]
+
+        def see(self, _index):
+            pass
+
+    app = DcsOcrApp.__new__(DcsOcrApp)
+    app.log_text = FakeLog()
+    monkeypatch.setattr(ui, "LOG_MAX_LINES", 3)
+
+    for index in range(5):
+        app._log(f"line{index}")
+
+    assert app.log_text.lines == ["line2", "line3", "line4"]
+    assert app.log_text.state == "disabled"
+
+
+def test_poll_events_reschedules_when_handler_raises(monkeypatch):
+    from dcs_ocr import ui
+
+    app = DcsOcrApp.__new__(DcsOcrApp)
+    app.root = FakeRoot()
+    app._tray_commands = queue.Queue()
+    events = queue.Queue()
+    events.put({"type": "status"})
+    app.service = type("Service", (), {"events": events})()
+    app._handle_event = lambda _event: (_ for _ in ()).throw(RuntimeError("bad event"))
+    errors = []
+    monkeypatch.setattr(ui.logger, "exception", lambda *args, **kwargs: errors.append(args))
+
+    app._poll_events()
+
+    assert app.root.scheduled[-1][1] == app._poll_events
+    assert errors
 
 
 def test_available_models_lists_only_complete_model_directories(tmp_path, monkeypatch):

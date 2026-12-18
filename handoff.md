@@ -16,7 +16,7 @@
 - 现场运行反馈（7 个点位、medium 模型）：状态栏约“送识别 7、缓存命中 0”，OCR 约 3000 ms。说明该画面各点位数值每轮都在变化，缓存几乎不减少工作量；主要耗时仍是 CPU OCR 推理。
 - 2026-12-18 已新增官方轻量模型 `models/PP-OCRv6_small_rec/`（保留 `models/PP-OCRv6_medium_rec/` 原目录不动）；UI“高级设置 → 识别模型”可选择 `models/` 下的完整模型目录，保存后停止并重新启动采集生效。
 - 合成 ROI 基准（开发机 i5-10210U、4 核 8 线程，CPU）：`small` 批量 8 张约 323–387 ms、单张约 53–70 ms；`medium` 批量 8 张约 3.6–3.8 s、单张约 0.6 s。合成中文锚点“运行系统”、负数、小数点样本上两模型输出一致且置信度 1.0；真实 DCS 画面上的 `small` 准确率与耗时尚未验收。
-- 最新发布包 `dist/DCS-OCR/`（2026-12-18 21:07）已构建：EXE 45,391,348 bytes、发布目录约 805 MB，包含 medium 与 small 两套模型；上一版备份在 `.tmp/previous-release-20261218-210731/`。主界面按钮依次为“启动采集、停止采集、框选画面锚点、框选添加数值点、重新框选选中点位、删除选中点位、高级设置、截图预览、使用帮助、关于”；“关于”弹窗显示“名称: DCS-OCR / 版本: v0.1.0 / 地址: https://github.com/lixi523/DCS-OCR / 作者：”及 `docs/二维码.png` 二维码图片（打包到 `_internal/docs/二维码.png`），宽度 392（原 560 的 70%），已删除弹窗内“关闭”按钮；帮助与关于弹窗均相对主窗口居中。全量测试 `101 passed`。
+- 最新发布包 `dist/DCS-OCR/`（2026-12-18 22:05，v0.1.1）已构建：EXE 45,392,291 bytes、发布目录约 805 MB，包含 medium 与 small 两套模型；上一版备份在 `.tmp/previous-release-20261218-220610/`。主界面按钮依次为“启动采集、停止采集、框选画面锚点、框选添加数值点、重新框选选中点位、删除选中点位、高级设置、截图预览、使用帮助、关于”；“关于”弹窗显示“名称: DCS-OCR / 版本: v0.1.1 / 地址: https://github.com/lixi523/DCS-OCR / 作者：”及 `docs/二维码.png` 二维码图片（打包到 `_internal/docs/二维码.png`），宽度 392（原 560 的 70%），已删除弹窗内“关闭”按钮；帮助与关于弹窗均相对主窗口居中。全量测试 `104 passed`。
 - 最新发布配置仍默认使用 `PP-OCRv6_medium_rec`，未在未验收前改为 small；仓库内 `dist/DCS-OCR/config/config.json` 为 7 个点位、`interval_ms=2000`、`max_publish_delay_ms=5000`、`stale_timeout_ms=5000`。重建后配置和日志与备份哈希一致。
 - 真实 DCS 现场完整验收（截图场景、数值准确率、Modbus 互通、长时运行、干净离线目标机）尚未完成。
 
@@ -31,6 +31,7 @@
 - `tools/prepare_model.ps1` 支持 `-ModelName PP-OCRv6_medium_rec|PP-OCRv6_small_rec|PP-OCRv6_tiny_rec`，目标目录已存在时拒绝覆盖；`tools/build_portable.ps1` 会校验并按 `models/` 相对路径登记所有模型文件，若存在 small 目录则强制检查包内 small 模型文件。
 - UI“高级设置 → 识别模型”列出同时含 `inference.json` 和 `inference.pdiparams` 的模型目录；切换后写入 `recognition.model_name` 与 `recognition.model_dir`，需重新启动采集生效。
 - UI 按钮顺序调整为“启动采集、停止采集、框选画面锚点、框选添加数值点、重新框选选中点位、删除选中点位、高级设置、截图预览、使用帮助、关于”，原“停止”改为“停止采集”、原“添加数值点”改为“框选添加数值点”；新增“关于”弹窗（名称、带 v 前缀的版本、GitHub 地址、作者标签及 `docs/二维码.png` 二维码图片），标题和版本读取 `dcs_ocr.__version__`。
+- 2026-12-18 长时运行加固：采集事件队列改为有界（上限 64，满时丢弃最旧事件）；UI 事件轮询异常时记录并继续调度；界面日志文本框仅保留最近 500 行。磁盘日志已有 `RotatingFileHandler`（2 MB × 6 个文件）上限，截图不落盘。
 - 文档同步：`README.md`、`docs/设计方案.md`、`docs/开发与打包.md`、内置 `HELP_TEXT` 已说明 ROI 缓存、分段计时、模型准备参数和模型切换及回退注意事项。
 
 ## 4. 关键文件

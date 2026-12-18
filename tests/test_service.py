@@ -234,3 +234,23 @@ def test_ocr_failure_is_retried_and_not_cached():
     assert service._states[1].valid is True
     assert service._states[2].value == 3.0
     assert service._states[2].valid is True
+
+
+def test_event_queue_is_bounded_and_drops_oldest():
+    service = AcquisitionService({}, app_dir=None)
+    limit = service.events.maxsize
+    assert limit > 0
+
+    for frame_seq in range(limit + 5):
+        service._emit({"type": "status", "frame_seq": frame_seq})
+
+    events = []
+    while True:
+        try:
+            events.append(service.events.get_nowait())
+        except queue.Empty:
+            break
+
+    assert len(events) == limit
+    assert events[0]["frame_seq"] == 5
+    assert events[-1]["frame_seq"] == limit + 4

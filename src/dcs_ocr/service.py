@@ -14,6 +14,8 @@ from .snapshot import SnapshotStore, build_snapshot, encode_registers
 
 logger = logging.getLogger(__name__)
 
+EVENT_QUEUE_SIZE = 64
+
 
 class RegionOutOfBounds(ValueError):
     pass
@@ -24,7 +26,7 @@ class AcquisitionService:
         self.config = config
         self.app_dir = app_dir
         self.store = store or SnapshotStore()
-        self.events: queue.Queue = queue.Queue()
+        self.events: queue.Queue = queue.Queue(maxsize=EVENT_QUEUE_SIZE)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._recognizer: TextRecognizer | None = None
@@ -37,6 +39,17 @@ class AcquisitionService:
         # A hit means the current frame's ROI pixels are byte-identical to the
         # pixels that produced the cached OCR result, so recognition can be skipped.
         self._ocr_cache: dict[tuple, tuple[tuple, str, float]] = {}
+
+    def _emit(self, event: dict) -> None:
+        while True:
+            try:
+                self.events.put_nowait(event)
+                return
+            except queue.Full:
+                try:
+                    self.events.get_nowait()
+                except queue.Empty:
+                    continue
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -57,7 +70,7 @@ class AcquisitionService:
         try:
             self._capture = WindowsCapture()
         except Exception as exc:
-            self.events.put({"type": "fatal", "message": str(exc)})
+            self._emit({"type": "fatal", "message": str(exc)})
             return
         recognition = self.config.get("recognition", {})
         model_dir = Path(recognition.get("model_dir", "models/PP-OCRv6_medium_rec"))
@@ -162,7 +175,7 @@ class AcquisitionService:
                 error = str(exc)
                 if error != self._last_ocr_error:
                     logger.exception("OCR initialization or inference failed")
-                    self.events.put({"type": "warning", "message": f"OCR 不可用：{exc}"})
+                    self._emit({"type": "warning", "message": f"OCR 不可用：{exc}"})
                     self._last_ocr_error = error
         else:
             model_ready = bool(recognizer and recognizer.ready)
@@ -273,7 +286,7 @@ class AcquisitionService:
         )
         self.store.replace(snapshot)
         timings["publish_ms"] = int((time.monotonic() - publish_started) * 1000)
-        self.events.put({
+        self._emit({
             "type": "status",
             "frame_seq": self._frame_seq,
             "heartbeat": self._heartbeat,

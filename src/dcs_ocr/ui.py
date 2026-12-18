@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import queue
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
@@ -30,6 +31,8 @@ from .tray import TrayController
 
 
 APP_GITHUB_URL = "https://github.com/lixi523/DCS-OCR"
+LOG_MAX_LINES = 500
+logger = logging.getLogger(__name__)
 
 
 HELP_TEXT = """DCS-OCR 使用教程
@@ -659,15 +662,27 @@ class DcsOcrApp:
         self.status_var.set("已停止")
 
     def _poll_events(self):
-        self._process_tray_commands()
-        if self.service:
-            while True:
-                try:
-                    event = self.service.events.get_nowait()
-                except queue.Empty:
-                    break
-                self._handle_event(event)
-        self.root.after(200, self._poll_events)
+        try:
+            self._process_tray_commands()
+            if self.service:
+                while True:
+                    try:
+                        event = self.service.events.get_nowait()
+                    except queue.Empty:
+                        break
+                    self._handle_event(event)
+        except Exception as exc:
+            error = str(exc)
+            if error != getattr(self, "_last_poll_error", None):
+                logger.exception("UI event polling failed")
+                self._last_poll_error = error
+        else:
+            self._last_poll_error = None
+        finally:
+            try:
+                self.root.after(200, self._poll_events)
+            except tk.TclError:
+                pass
 
     def _handle_event(self, event: dict):
         if event["type"] == "fatal":
@@ -700,6 +715,10 @@ class DcsOcrApp:
     def _log(self, message: str):
         self.log_text.configure(state="normal")
         self.log_text.insert("end", message + "\n")
+        line_count = int(self.log_text.index("end-1c").split(".")[0]) - 1
+        if line_count > LOG_MAX_LINES:
+            excess = line_count - LOG_MAX_LINES
+            self.log_text.delete("1.0", f"{excess + 1}.0")
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
 
