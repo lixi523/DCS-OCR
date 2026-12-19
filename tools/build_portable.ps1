@@ -1,13 +1,46 @@
 $ErrorActionPreference = "Stop"
+# Keep only the newest $PrevReleaseKeep full release backups. Older backups and
+# all PyInstaller work directories are deleted after a successful build so the
+# .tmp tree cannot grow without bound.
+$PrevReleaseKeep = 3
+
+function Invoke-BuildArtifactCleanup {
+    param([string]$ProjectRoot, [int]$PrevReleaseKeepCount)
+
+    $tmpRoot = Join-Path $ProjectRoot ".tmp"
+    if (-not (Test-Path -LiteralPath $tmpRoot)) {
+        return
+    }
+
+    Get-ChildItem -LiteralPath $tmpRoot -Directory -Filter "pyinstaller-work-*" -ErrorAction SilentlyContinue | ForEach-Object {
+        Write-Output "Removed PyInstaller work directory: $($_.FullName)"
+        Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Get-ChildItem -LiteralPath $tmpRoot -Directory -Filter "previous-release-*" -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -Skip $PrevReleaseKeepCount | ForEach-Object {
+            Write-Output "Removed old release backup: $($_.FullName)"
+            Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$pythonVersion = python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
+$pythonExecutable = Join-Path $projectRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $pythonExecutable -PathType Leaf)) {
+    $pythonExecutable = "python"
+}
+$projectVersionLine = Get-Content -LiteralPath (Join-Path $projectRoot "pyproject.toml") |
+    Select-String -Pattern '^version\s*=\s*"([^"]+)"$' | Select-Object -First 1
+if (-not $projectVersionLine) { throw "Unable to determine project version from pyproject.toml" }
+$releaseVersion = $projectVersionLine.Matches.Groups[1].Value
+Write-Output "Building DCS-OCR v$releaseVersion"
+$pythonVersion = & $pythonExecutable -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
 if ($LASTEXITCODE -ne 0) { throw "Unable to query Python version" }
 $versionParts = $pythonVersion.Split('.') | ForEach-Object { [int]$_ }
 if ($versionParts[0] -ne 3 -or $versionParts[1] -lt 10 -or $versionParts[1] -ge 14) {
     throw "Build requires Python 3.10 through 3.13; found $pythonVersion"
 }
-python -c "import paddle, paddleocr, paddlex, PyInstaller"
+& $pythonExecutable -c "import paddle, paddleocr, paddlex, PyInstaller"
 if ($LASTEXITCODE -ne 0) { throw "PaddlePaddle, PaddleOCR, PaddleX and PyInstaller must be installed in the build environment" }
 
 $modelDirectory = Join-Path $projectRoot "models\PP-OCRv6_medium_rec"
@@ -40,7 +73,7 @@ try {
     New-Item -ItemType Directory -Path $workDirectory | Out-Null
     $stagingDistDirectory = Join-Path $workDirectory "dist"
     New-Item -ItemType Directory -Path $stagingDistDirectory | Out-Null
-    python -m PyInstaller --noconfirm --clean --windowed --onedir `
+    & $pythonExecutable -m PyInstaller --noconfirm --clean --windowed --onedir `
         --distpath $stagingDistDirectory `
         --workpath $workDirectory `
         --name DCS-OCR `
@@ -65,7 +98,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot "README.md") -Destination $builtReleaseDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot "docs\设计方案.md") -Destination $builtReleaseDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot "docs\开发与打包.md") -Destination $builtReleaseDirectory -Force
-    python -m pip freeze | Out-File -LiteralPath (Join-Path $builtReleaseDirectory "release-dependencies.txt") -Encoding utf8
+    & $pythonExecutable -m pip freeze | Out-File -LiteralPath (Join-Path $builtReleaseDirectory "release-dependencies.txt") -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw "Failed to write dependency manifest" }
     $manifestPath = Join-Path $builtReleaseDirectory "model-manifest.sha256"
     Get-ChildItem -LiteralPath $modelsRoot -Recurse -File |
@@ -125,6 +158,7 @@ try {
     Copy-Item -Path (Join-Path $builtReleaseDirectory "*") -Destination $releaseDirectory -Recurse -Force
     Write-Output "Portable release ready: $releaseDirectory"
     Write-Output "Copy the entire dist\DCS-OCR folder to a Windows 10/11 x64 computer and run DCS-OCR.exe. Do not copy from build."
+    Invoke-BuildArtifactCleanup -ProjectRoot $projectRoot -PrevReleaseKeepCount $PrevReleaseKeep
 } finally {
     Pop-Location
 }

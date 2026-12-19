@@ -4,10 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dcs-ocr"
-version = "0.1.1"
+version = "0.1.2"
 description = "Single-screen DCS OCR and Modbus TCP acquisition gateway"
 requires-python = ">=3.10,<3.14"
 dependencies = [
+    "paddlepaddle==3.2.0",
     "numpy>=1.26,<3",
     "opencv-python-headless>=4.10,<5",
     "Pillow>=10,<13",
@@ -16,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "pyinstaller>=6.10,<7"]
+dev = ["pytest>=8,<10", "pytest-cov>=5,<7", "pyinstaller>=6.10,<7"]
 
 [project.gui-scripts]
 dcs-ocr = "dcs_ocr.launcher:run"
@@ -30,3 +31,15 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+pythonpath = ["src"]
+
+[tool.uv]
+index-strategy = "first-index"
+
+[[tool.uv.index]]
+name = "paddle"
+url = "https://www.paddlepaddle.org.cn/packages/stable/cpu/"
+explicit = true
+
+[tool.uv.sources]
+paddlepaddle = { index = "paddle" }

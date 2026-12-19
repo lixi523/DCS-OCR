@@ -1,3 +1,7 @@
+# PaddlePaddle wheels use this supplemental index; all other packages remain
+# constrained by the package requirements below and should be reviewed before
+# installation in an industrial environment. No upstream hashes are published
+# here because a verified platform-specific hash set is not available.
 --extra-index-url https://www.paddlepaddle.org.cn/packages/stable/cpu/
 paddlepaddle==3.2.0
 numpy>=1.26,<3

@@ -448,7 +448,7 @@ def test_about_dialog_displays_version_url_author_and_qr(monkeypatch, tmp_path):
     assert ("geometry", "392x330+404+275") in windows[0].calls
     texts = [widget.kwargs.get("text", "") for widget in labels]
     assert "名称: DCS-OCR" in texts
-    assert "版本: v0.1.1" in texts
+    assert "版本: v0.1.2" in texts
     assert "地址: https://github.com/lixi523/DCS-OCR" in texts
     assert "作者：" in texts
     assert opened == [qr_path]

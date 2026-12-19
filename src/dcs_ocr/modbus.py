@@ -41,6 +41,7 @@ def process_pdu(pdu: bytes, unit_id: int, configured_unit_id: int, store: Snapsh
             data = b"".join(struct.pack(">H", int(value) & 0xFFFF) for value in values)
         return bytes((function, len(data))) + data
     if function in (5, 6, 15, 16, 22, 23):
+        # 只读网关不实现写功能，统一返回 Modbus 异常码 1（非法功能）。
         raise ModbusProtocolError(1)
     raise ModbusProtocolError(1)
 

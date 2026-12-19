@@ -7,11 +7,10 @@ import time
 from dataclasses import dataclass, field
 
 from .quality import PointState
+from .config import GLOBAL_HOLDING_REGISTER_COUNT, GLOBAL_REGISTER_COUNT
 
 
-GLOBAL_HOLDING_REGISTER_COUNT = 20
 GLOBAL_REGISTER_BASE = 0
-GLOBAL_REGISTER_COUNT = 16
 GLOBAL_DISCRETE_BASE = 0
 GLOBAL_DISCRETE_COUNT = 8
 
@@ -39,6 +38,8 @@ class SnapshotStore:
             )
 
     def read(self, table: str, address: int, count: int) -> list[int | bool]:
+        if table not in {"input_registers", "holding_registers", "discrete_inputs", "coils"}:
+            raise ValueError(f"Unsupported Modbus table: {table}")
         with self._lock:
             values = getattr(self._snapshot, table)
             return [values.get(index, False if table in ("discrete_inputs", "coils") else 0) for index in range(address, address + count)]

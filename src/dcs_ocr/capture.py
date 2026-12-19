@@ -6,6 +6,35 @@ from ctypes import wintypes
 from dataclasses import dataclass
 
 
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
+PW_RENDERFULLCONTENT = 2
+SRCCOPY = 0x00CC0020
+CAPTUREBLT = 0x40000000
+
+
+class BitmapInfoHeader(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD),
+        ("biWidth", wintypes.LONG),
+        ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BitmapInfo(ctypes.Structure):
+    _fields_ = [("bmiHeader", BitmapInfoHeader), ("bmiColors", wintypes.DWORD * 3)]
+
+
 @dataclass(frozen=True)
 class WindowInfo:
     handle: int
@@ -52,6 +81,9 @@ class WindowsCapture:
         self.gdi32.DeleteObject.restype = wintypes.BOOL
         self.gdi32.DeleteDC.argtypes = [wintypes.HDC]
         self.gdi32.DeleteDC.restype = wintypes.BOOL
+        self.gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
+                                         ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+        self.gdi32.GetDIBits.restype = ctypes.c_int
 
     def windows(self) -> list[WindowInfo]:
         found: list[WindowInfo] = []
@@ -84,55 +116,48 @@ class WindowsCapture:
         return self._capture(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, handle)
 
     def capture_desktop(self):
-        left = self.user32.GetSystemMetrics(76)
-        top = self.user32.GetSystemMetrics(77)
-        width = self.user32.GetSystemMetrics(78)
-        height = self.user32.GetSystemMetrics(79)
+        left = self.user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+        top = self.user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+        width = self.user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
+        height = self.user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
         return self._capture(left, top, width, height, None)
 
     def _capture(self, left: int, top: int, width: int, height: int, handle: int | None):
         if width <= 0 or height <= 0:
             raise ValueError("Capture rectangle has no area")
         screen_dc = self.user32.GetDC(None)
-        memory_dc = self.gdi32.CreateCompatibleDC(screen_dc)
-        bitmap = self.gdi32.CreateCompatibleBitmap(screen_dc, width, height)
-        previous = self.gdi32.SelectObject(memory_dc, bitmap)
+        if not screen_dc:
+            raise OSError("GetDC failed")
+        memory_dc = None
+        bitmap = None
+        previous = None
         try:
+            memory_dc = self.gdi32.CreateCompatibleDC(screen_dc)
+            if not memory_dc:
+                raise OSError("CreateCompatibleDC failed")
+            bitmap = self.gdi32.CreateCompatibleBitmap(screen_dc, width, height)
+            if not bitmap:
+                raise OSError("CreateCompatibleBitmap failed")
+            previous = self.gdi32.SelectObject(memory_dc, bitmap)
             if handle is not None:
-                success = self.user32.PrintWindow(wintypes.HWND(handle), memory_dc, 2)
+                success = self.user32.PrintWindow(wintypes.HWND(handle), memory_dc, PW_RENDERFULLCONTENT)
             else:
-                success = self.gdi32.BitBlt(memory_dc, 0, 0, width, height, screen_dc, left, top, 0x00CC0020 | 0x40000000)
+                success = self.gdi32.BitBlt(memory_dc, 0, 0, width, height, screen_dc, left, top, SRCCOPY | CAPTUREBLT)
             if not success:
                 raise OSError("The Windows capture API did not return an image")
             self.gdi32.SelectObject(memory_dc, previous)
             return self._bitmap_to_rgb(memory_dc, bitmap, width, height)
         finally:
-            self.gdi32.SelectObject(memory_dc, previous)
-            self.gdi32.DeleteObject(bitmap)
-            self.gdi32.DeleteDC(memory_dc)
+            if memory_dc and previous:
+                self.gdi32.SelectObject(memory_dc, previous)
+            if bitmap:
+                self.gdi32.DeleteObject(bitmap)
+            if memory_dc:
+                self.gdi32.DeleteDC(memory_dc)
             self.user32.ReleaseDC(None, screen_dc)
 
-    @staticmethod
-    def _bitmap_to_rgb(memory_dc, bitmap, width: int, height: int):
+    def _bitmap_to_rgb(self, memory_dc, bitmap, width: int, height: int):
         import numpy as np
-
-        class BitmapInfoHeader(ctypes.Structure):
-            _fields_ = [
-                ("biSize", wintypes.DWORD),
-                ("biWidth", wintypes.LONG),
-                ("biHeight", wintypes.LONG),
-                ("biPlanes", wintypes.WORD),
-                ("biBitCount", wintypes.WORD),
-                ("biCompression", wintypes.DWORD),
-                ("biSizeImage", wintypes.DWORD),
-                ("biXPelsPerMeter", wintypes.LONG),
-                ("biYPelsPerMeter", wintypes.LONG),
-                ("biClrUsed", wintypes.DWORD),
-                ("biClrImportant", wintypes.DWORD),
-            ]
-
-        class BitmapInfo(ctypes.Structure):
-            _fields_ = [("bmiHeader", BitmapInfoHeader), ("bmiColors", wintypes.DWORD * 3)]
 
         info = BitmapInfo()
         info.bmiHeader.biSize = ctypes.sizeof(BitmapInfoHeader)
@@ -142,11 +167,7 @@ class WindowsCapture:
         info.bmiHeader.biBitCount = 32
         info.bmiHeader.biCompression = 0
         buffer = ctypes.create_string_buffer(width * height * 4)
-        gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
-        gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
-                                    ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
-        gdi32.GetDIBits.restype = ctypes.c_int
-        lines = gdi32.GetDIBits(
+        lines = self.gdi32.GetDIBits(
             memory_dc,
             bitmap,
             0,

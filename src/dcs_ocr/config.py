@@ -108,13 +108,15 @@ def validate_config(config: dict[str, Any]) -> dict[str, Any]:
     if capture.get("mode") not in ("window", "desktop"):
         raise ValueError("capture.mode must be 'window' or 'desktop'")
     for key in ("interval_ms", "max_publish_delay_ms", "stale_timeout_ms"):
-        if int(capture.get(key, 0)) <= 0:
+        capture[key] = int(capture.get(key, 0))
+        if capture[key] <= 0:
             raise ValueError(f"capture.{key} must be positive")
 
     page = config.get("page", {})
     if not str(page.get("name", "")).strip():
         raise ValueError("page.name is required")
-    if not 1 <= int(page.get("id", 0)) <= 65535:
+    page["id"] = int(page.get("id", 0))
+    if not 1 <= page["id"] <= 65535:
         raise ValueError("page.id must be between 1 and 65535")
     anchor_text = str(page.get("anchor_text", "")).strip()
     anchor_region = page.get("anchor_region")
@@ -124,14 +126,17 @@ def validate_config(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Configure a visible page anchor before adding live points")
     if anchor_region is not None:
         page["anchor_region"] = _rect(anchor_region, "page.anchor_region")
-    if not 0 <= float(page.get("anchor_min_confidence", 0.6)) <= 1:
+    page["anchor_min_confidence"] = float(page.get("anchor_min_confidence", 0.6))
+    if not 0 <= page["anchor_min_confidence"] <= 1:
         raise ValueError("page.anchor_min_confidence must be between 0 and 1")
 
     seen_ids: set[int] = set()
     seen_names: set[str] = set()
     for point in page.get("points", []):
-        point_id = int(point["id"])
+        point["id"] = int(point["id"])
+        point_id = point["id"]
         name = str(point["name"]).strip()
+        point["name"] = name
         if point_id <= 0 or point_id in seen_ids:
             raise ValueError(f"Point id must be unique and positive: {point_id}")
         if not name or name in seen_names:
@@ -143,11 +148,26 @@ def validate_config(config: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"Unsupported point type for {name}")
         if point.get("decimal_separator", ".") not in (".", ","):
             raise ValueError(f"decimal_separator must be '.' or ',' for {name}")
-        if float(point.get("minimum", float("-inf"))) > float(point.get("maximum", float("inf"))):
+        minimum = float(point.get("minimum", float("-inf")))
+        maximum = float(point.get("maximum", float("inf")))
+        min_confidence = float(point.get("min_confidence", 0.8))
+        if "minimum" in point:
+            point["minimum"] = minimum
+        if "maximum" in point:
+            point["maximum"] = maximum
+        if "min_confidence" in point:
+            point["min_confidence"] = min_confidence
+        if minimum > maximum:
             raise ValueError(f"Invalid numeric range for {name}")
-        if not 0 <= float(point.get("min_confidence", 0.8)) <= 1:
+        if not 0 <= min_confidence <= 1:
             raise ValueError(f"min_confidence must be between 0 and 1 for {name}")
         mapping = point.get("modbus", {})
+        point["modbus"] = mapping
+        for key in ("value_address", "valid_address", "quality_address", "age_address"):
+            if key in mapping and mapping[key] is not None:
+                mapping[key] = int(mapping[key])
+        if "scale" in mapping:
+            mapping["scale"] = float(mapping["scale"])
         if mapping.get("value_table", "input_register") not in ("holding_register", "input_register"):
             raise ValueError(f"Numeric point {name} must use holding_register or input_register")
         if mapping.get("data_type", "scaled_int32") not in (
@@ -160,9 +180,11 @@ def validate_config(config: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"word_order must be 'big' or 'little' for {name}")
 
     modbus = config.get("modbus", {})
-    if not 1 <= int(modbus.get("port", 1502)) <= 65535:
+    modbus["port"] = int(modbus.get("port", 1502))
+    modbus["unit_id"] = int(modbus.get("unit_id", 1))
+    if not 1 <= modbus["port"] <= 65535:
         raise ValueError("modbus.port must be between 1 and 65535")
-    if not 0 <= int(modbus.get("unit_id", 1)) <= 255:
+    if not 0 <= modbus["unit_id"] <= 255:
         raise ValueError("modbus.unit_id must be between 0 and 255")
     _validate_register_map(page.get("points", []))
     return config

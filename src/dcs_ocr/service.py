@@ -41,15 +41,17 @@ class AcquisitionService:
         self._ocr_cache: dict[tuple, tuple[tuple, str, float]] = {}
 
     def _emit(self, event: dict) -> None:
-        while True:
+        try:
+            self.events.put_nowait(event)
+        except queue.Full:
+            try:
+                self.events.get_nowait()
+            except queue.Empty:
+                pass
             try:
                 self.events.put_nowait(event)
-                return
             except queue.Full:
-                try:
-                    self.events.get_nowait()
-                except queue.Empty:
-                    continue
+                pass
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -61,32 +63,37 @@ class AcquisitionService:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._thread:
-            self._thread.join(timeout=5)
-        if self._recognizer:
-            self._recognizer.close()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=30)
+            if self._thread.is_alive():
+                logger.error("采集线程未能在超时内退出，可能存在阻塞")
 
     def _run(self) -> None:
         try:
-            self._capture = WindowsCapture()
-        except Exception as exc:
-            self._emit({"type": "fatal", "message": str(exc)})
-            return
-        recognition = self.config.get("recognition", {})
-        model_dir = Path(recognition.get("model_dir", "models/PP-OCRv6_medium_rec"))
-        if not model_dir.is_absolute():
-            model_dir = resource_directory() / model_dir
-        self._recognizer = TextRecognizer(recognition.get("model_name", "PP-OCRv6_medium_rec"), model_dir)
-        interval = int(self.config["capture"]["interval_ms"]) / 1000
-        while not self._stop.is_set():
-            started = time.monotonic()
             try:
-                self._acquire(started)
+                self._capture = WindowsCapture()
             except Exception as exc:
-                logger.exception("Acquisition cycle failed")
-                self._fail_cycle(3, started, str(exc))
-            elapsed = time.monotonic() - started
-            self._stop.wait(max(0.0, interval - elapsed))
+                self._emit({"type": "fatal", "message": str(exc)})
+                return
+            recognition = self.config.get("recognition", {})
+            model_dir = Path(recognition.get("model_dir", "models/PP-OCRv6_medium_rec"))
+            if not model_dir.is_absolute():
+                model_dir = resource_directory() / model_dir
+            self._recognizer = TextRecognizer(recognition.get("model_name", "PP-OCRv6_medium_rec"), model_dir)
+            interval = int(self.config["capture"]["interval_ms"]) / 1000
+            while not self._stop.is_set():
+                started = time.monotonic()
+                try:
+                    self._acquire(started)
+                except Exception as exc:
+                    logger.exception("Acquisition cycle failed")
+                    self._fail_cycle(3, started, str(exc))
+                elapsed = time.monotonic() - started
+                self._stop.wait(max(0.0, interval - elapsed))
+        finally:
+            if self._recognizer:
+                self._recognizer.close()
+                self._recognizer = None
 
     def _acquire(self, started: float) -> None:
         import numpy as np
@@ -108,7 +115,8 @@ class AcquisitionService:
             title_filter = capture_cfg.get("window_title", "").strip().casefold()
             candidates = [window for window in self._capture.windows() if title_filter in window.title.casefold()]
             if len(candidates) != 1:
-                raise RuntimeError(f"窗口标题匹配到 {len(candidates)} 个窗口，请调整窗口标题配置")
+                titles = ", ".join(window.title for window in candidates[:5]) or "（无）"
+                raise RuntimeError(f"窗口标题匹配到 {len(candidates)} 个窗口，请调整窗口标题配置。候选：{titles}")
             selected = candidates[0]
             frame = self._capture.capture_window(selected.handle)
             title = selected.title
@@ -166,6 +174,8 @@ class AcquisitionService:
         if pending_images:
             try:
                 outputs = recognizer.recognize_many(pending_images)
+                if self._stop.is_set():
+                    return
                 model_ready = recognizer.ready
                 for index, (key, signature), output in zip(pending_indices, pending_keys, outputs):
                     recognized[index] = output
@@ -260,6 +270,8 @@ class AcquisitionService:
     def _publish(self, started: float, capture_ok: bool, page_match_ok: bool,
                  acquisition_ok: bool, model_ready: bool, title: str, message: str,
                  timings: dict | None = None) -> None:
+        if self._stop.is_set():
+            return
         timings = timings if timings is not None else {}
         publish_started = time.monotonic()
         self._heartbeat += 1

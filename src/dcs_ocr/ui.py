@@ -12,6 +12,7 @@ from .capture import WindowsCapture
 from .config import (
     DEFAULT_POINT_ADDRESS,
     FLOAT32_MAX,
+    GLOBAL_HOLDING_REGISTER_COUNT,
     INPUT_REGISTER_REFERENCE_BASE,
     REFERENCE_REGISTER_BASE,
     app_directory,
@@ -35,12 +36,37 @@ LOG_MAX_LINES = 500
 logger = logging.getLogger(__name__)
 
 
-HELP_TEXT = """DCS-OCR 使用教程
+def _build_help_text() -> str:
+    point_1 = format_register_address(point_address_for_id(1))
+    point_2 = format_register_address(point_address_for_id(2))
+    point_3 = format_register_address(point_address_for_id(3))
+    rows = [
+        ("映射版本，当前为 1"),
+        ("心跳 Heartbeat，16 位回绕计数"),
+        ("帧序号 FrameSeq 高字"),
+        ("帧序号 FrameSeq 低字"),
+        ("当前画面 ID，未知画面为 0"),
+        ("状态位：bit0 截图成功、bit1 画面匹配、bit2 必采点全部有效、bit3 OCR 模型就绪；1=是，0=否"),
+        ("最近一轮采集耗时（ms），最大 65535"),
+        ("快照发布 Unix 秒高字"),
+        ("快照发布 Unix 秒低字"),
+        ("当前配置点位数"),
+        ("保留，返回 0"), ("保留，返回 0"), ("保留，返回 0"), ("保留，返回 0"),
+        ("保留，返回 0"), ("保留，返回 0"), ("保留，返回 0"), ("保留，返回 0"),
+        ("保留，返回 0"), ("保留，返回 0"),
+    ]
+    register_rows = "\n".join(
+        f"{format_register_address(index - REFERENCE_REGISTER_BASE)} | {index - REFERENCE_REGISTER_BASE} | {meaning}"
+        for index, meaning in zip(
+            range(REFERENCE_REGISTER_BASE, REFERENCE_REGISTER_BASE + GLOBAL_HOLDING_REGISTER_COUNT), rows
+        )
+    )
+    return f"""DCS-OCR 使用教程
 
 一、首次配置
 1. 在“截图来源”中选择 window 或 desktop。
 2. window 模式下，点击“选择窗口”或填写“窗口标题包含”，确保只匹配一个 DCS 窗口。
-3. desktop 模式用于周期采集整张桌面。框选锚点、新增数值点或重新框选点位时，程序始终按窗口标题截取唯一匹配的指定窗口。
+3. desktop 模式用于周期采集整张桌面。框选锚点、新增数值点或重新框选点位时，请先填写窗口标题；框选操作会截取唯一匹配的窗口，未配置或匹配不唯一时会提示候选标题。
 4. 点击“截图预览”检查截图内容；点击“保存配置”保存当前设置。
 
 二、设置画面锚点和点位
@@ -62,38 +88,93 @@ HELP_TEXT = """DCS-OCR 使用教程
 四、Modbus TCP 读取
 1. 勾选“Modbus TCP Server 启用”，填写监听地址、端口和 Unit ID，点击“保存配置”后重新启动采集。
 2. 默认监听地址为 127.0.0.1，端口为 1502；软件提供只读 FC1/FC2/FC3/FC4，不支持写入。
-3. 新建数值点默认使用 Holding Registers/FC03、float32；每点占两个寄存器。引用主地址 = 40021 + 2 × (ID - 1)，协议零基地址 = 20 + 2 × (ID - 1)。ID1 = 40021，ID2 = 40023，ID3 = 40025；删除其他点位或修改其地址不会改变此默认公式。固定槽冲突时会提示，不会改派地址。
-4. 例如 ID1 的值占 40021、40022，对应 FC03 协议起始地址 20（0014H）；默认大字序下高字在前。有效状态 41021、质量码 42021、数据年龄 43021，各占一个 uint16 寄存器，分别为主地址 +1000、+2000、+3000。
+3. 新建数值点默认使用 Holding Registers/FC03、float32；每点占两个寄存器。引用主地址 = {point_1} + 2 × (ID - 1)，协议零基地址 = {point_address_for_id(1)} + 2 × (ID - 1)。ID1 = {point_1}，ID2 = {point_2}，ID3 = {point_3}；删除其他点位或修改其地址不会改变此默认公式。固定槽冲突时会提示，不会改派地址。
+4. 例如 ID1 的值占 {point_1}、{format_register_address(point_address_for_id(1) + 1)}，对应 FC03 协议起始地址 {point_address_for_id(1)}（0014H）；默认大字序下高字在前。有效状态 {format_register_address(point_address_for_id(1) + 1000)}、质量码 {format_register_address(point_address_for_id(1) + 2000)}、数据年龄 {format_register_address(point_address_for_id(1) + 3000)}，各占一个 uint16 寄存器，分别为主地址 +1000、+2000、+3000。
 5. 本版首次加载旧配置时，会先备份到 config.json.pre-id-fc03.bak，再把所有点位按 ID 迁移至 FC03。数值点保留原数据类型、倍率及字序；客户端需同步更新功能码和地址。之后手动编辑的映射不会被重复迁移覆盖。
 
 全局寄存器点表（Holding Registers / FC03）
 引用地址 | 协议地址 | 含义（均为 uint16；32 位字段按高字、低字组合）
-40001 | 0 | 映射版本，当前为 1
-40002 | 1 | 心跳 Heartbeat，16 位回绕计数
-40003 | 2 | 帧序号 FrameSeq 高字
-40004 | 3 | 帧序号 FrameSeq 低字
-40005 | 4 | 当前画面 ID，未知画面为 0
-40006 | 5 | 状态位：bit0 截图成功、bit1 画面匹配、bit2 必采点全部有效、bit3 OCR 模型就绪；1=是，0=否
-40007 | 6 | 最近一轮采集耗时（ms），最大 65535
-40008 | 7 | 快照发布 Unix 秒高字
-40009 | 8 | 快照发布 Unix 秒低字
-40010 | 9 | 当前配置点位数
-40011 | 10 | 保留，返回 0
-40012 | 11 | 保留，返回 0
-40013 | 12 | 保留，返回 0
-40014 | 13 | 保留，返回 0
-40015 | 14 | 保留，返回 0
-40016 | 15 | 保留，返回 0
-40017 | 16 | 保留，返回 0
-40018 | 17 | 保留，返回 0
-40019 | 18 | 保留，返回 0
-40020 | 19 | 保留，返回 0
-40001 对应 FC03 协议地址 0（0000H）；全局保留区不可作为点位地址。
+{register_rows}
+ {format_register_address(0)} 对应 FC03 协议地址 0（0000H）；全局保留区不可作为点位地址。
 
 五、常见注意事项
 - 发布版需要完整复制 dist/DCS-OCR 文件夹，不能只复制 EXE。
 - 模型加载、真实 DCS 截图、OCR 准确率和 Modbus 客户端通信需要在目标 Windows 10/11 x64 机器上验证。
 """
+
+
+HELP_TEXT = _build_help_text()
+
+
+class RegionSelector:
+    """Owns the minimize, capture, restore and configuration handoff flow."""
+
+    def __init__(self, app: "DcsOcrApp"):
+        self.app = app
+
+    def select(self, purpose: str | tuple[str, int]) -> None:
+        self.app.root.iconify()
+        self.app.root.after(200, self.app._capture_region, purpose)
+
+    def capture(self, purpose: str | tuple[str, int]) -> None:
+        try:
+            frame = self.app._get_region_frame()
+            self.app._restore_window()
+            self.app._show_frame(frame, purpose)
+        except Exception as exc:
+            self.app._restore_window()
+            messagebox.showerror("截图失败", str(exc), parent=self.app.root)
+
+    def finish(self, dialog, purpose: str | tuple[str, int], rect: list[int]) -> None:
+        dialog.destroy()
+        self.app._restore_window()
+        self.app.root.after_idle(self.app._continue_region_setup, purpose, rect)
+
+    def cancel(self, dialog) -> None:
+        dialog.destroy()
+        self.app._restore_window()
+
+    def show_frame(self, frame, purpose: str | tuple[str, int] | None) -> None:
+        from PIL import Image, ImageTk
+
+        dialog = tk.Toplevel(self.app.root)
+        dialog.title("截图预览" if purpose is None else "拖动鼠标框选区域")
+        dialog.transient(self.app.root)
+        if purpose is not None:
+            dialog.protocol("WM_DELETE_WINDOW", lambda: self.app._cancel_region_selection(dialog))
+        original_height, original_width = frame.shape[:2]
+        scale = min(1400 / original_width, 850 / original_height, 1.0)
+        width, height = int(original_width * scale), int(original_height * scale)
+        image = Image.fromarray(frame).resize((width, height))
+        photo = ImageTk.PhotoImage(image)
+        canvas = tk.Canvas(dialog, width=width, height=height, cursor="crosshair" if purpose else "arrow")
+        canvas.pack()
+        canvas.create_image(0, 0, image=photo, anchor="nw")
+        canvas.image = photo
+        drag = {"x": None, "y": None, "rectangle": None}
+
+        def begin(event):
+            drag["x"], drag["y"] = event.x, event.y
+            drag["rectangle"] = canvas.create_rectangle(event.x, event.y, event.x, event.y, outline="red", width=2)
+
+        def move(event):
+            if drag["rectangle"] is not None:
+                canvas.coords(drag["rectangle"], drag["x"], drag["y"], event.x, event.y)
+
+        def finish(event):
+            if purpose is None or drag["x"] is None:
+                return
+            x1, x2 = sorted((drag["x"], event.x))
+            y1, y2 = sorted((drag["y"], event.y))
+            x, y = int(x1 / scale), int(y1 / scale)
+            box_width, box_height = int((x2 - x1) / scale), int((y2 - y1) / scale)
+            if box_width < 2 or box_height < 2:
+                return
+            self.app._finish_region_selection(dialog, purpose, [x, y, box_width, box_height])
+
+        canvas.bind("<ButtonPress-1>", begin)
+        canvas.bind("<B1-Motion>", move)
+        canvas.bind("<ButtonRelease-1>", finish)
 
 
 class DcsOcrApp:
@@ -111,6 +192,7 @@ class DcsOcrApp:
         self._tray_controller: TrayController | None = None
         self._tray_error: str | None = None
         self._help_window = None
+        self._region_selector = RegionSelector(self)
         self._build_ui()
         self._load_fields()
         try:
@@ -371,7 +453,8 @@ class DcsOcrApp:
             raise ValueError("请先选择 DCS 窗口或填写窗口标题")
         windows = [window for window in capture.windows() if title_filter in window.title.casefold()]
         if len(windows) != 1:
-            raise ValueError(f"窗口标题匹配到 {len(windows)} 个窗口")
+            titles = ", ".join(window.title for window in windows[:5]) or "（无）"
+            raise ValueError(f"窗口标题匹配到 {len(windows)} 个窗口，请调整窗口标题。候选：{titles}")
         return capture.capture_window(windows[0].handle)
 
     def _get_region_frame(self):
@@ -391,30 +474,26 @@ class DcsOcrApp:
         self._select_region(("point_region", point_id))
 
     def _select_region(self, purpose: str | tuple[str, int]):
-        self.root.iconify()
-        self.root.after(200, self._capture_region, purpose)
+        self._get_region_selector().select(purpose)
 
     def _capture_region(self, purpose: str | tuple[str, int]):
-        try:
-            frame = self._get_region_frame()
-            self._restore_window()
-            self._show_frame(frame, purpose)
-        except Exception as exc:
-            self._restore_window()
-            messagebox.showerror("截图失败", str(exc), parent=self.root)
+        self._get_region_selector().capture(purpose)
+
+    def _get_region_selector(self) -> RegionSelector:
+        selector = getattr(self, "_region_selector", None)
+        if selector is None:
+            selector = self._region_selector = RegionSelector(self)
+        return selector
 
     def _restore_window(self):
         self.root.deiconify()
         self.root.lift()
 
     def _finish_region_selection(self, dialog, purpose: str | tuple[str, int], rect: list[int]):
-        dialog.destroy()
-        self._restore_window()
-        self.root.after_idle(self._continue_region_setup, purpose, rect)
+        self._get_region_selector().finish(dialog, purpose, rect)
 
     def _cancel_region_selection(self, dialog):
-        dialog.destroy()
-        self._restore_window()
+        self._get_region_selector().cancel(dialog)
 
     def _continue_region_setup(self, purpose: str | tuple[str, int], rect: list[int]):
         if isinstance(purpose, tuple) and purpose[0] == "point_region":
@@ -435,47 +514,7 @@ class DcsOcrApp:
             self._add_point(rect)
 
     def _show_frame(self, frame, purpose: str | tuple[str, int] | None):
-        from PIL import Image, ImageTk
-
-        dialog = tk.Toplevel(self.root)
-        dialog.title("截图预览" if purpose is None else "拖动鼠标框选区域")
-        dialog.transient(self.root)
-        if purpose is not None:
-            dialog.protocol("WM_DELETE_WINDOW", lambda: self._cancel_region_selection(dialog))
-        original_height, original_width = frame.shape[:2]
-        scale = min(1400 / original_width, 850 / original_height, 1.0)
-        width, height = int(original_width * scale), int(original_height * scale)
-        image = Image.fromarray(frame).resize((width, height))
-        photo = ImageTk.PhotoImage(image)
-        canvas = tk.Canvas(dialog, width=width, height=height, cursor="crosshair" if purpose else "arrow")
-        canvas.pack()
-        canvas.create_image(0, 0, image=photo, anchor="nw")
-        canvas.image = photo
-        drag = {"x": None, "y": None, "rectangle": None}
-
-        def begin(event):
-            drag["x"], drag["y"] = event.x, event.y
-            drag["rectangle"] = canvas.create_rectangle(event.x, event.y, event.x, event.y, outline="red", width=2)
-
-        def move(event):
-            if drag["rectangle"] is not None:
-                canvas.coords(drag["rectangle"], drag["x"], drag["y"], event.x, event.y)
-
-        def finish(event):
-            if purpose is None or drag["x"] is None:
-                return
-            x1, x2 = sorted((drag["x"], event.x))
-            y1, y2 = sorted((drag["y"], event.y))
-            x, y = int(x1 / scale), int(y1 / scale)
-            box_width, box_height = int((x2 - x1) / scale), int((y2 - y1) / scale)
-            if box_width < 2 or box_height < 2:
-                return
-            rect = [x, y, box_width, box_height]
-            self._finish_region_selection(dialog, purpose, rect)
-
-        canvas.bind("<ButtonPress-1>", begin)
-        canvas.bind("<B1-Motion>", move)
-        canvas.bind("<ButtonRelease-1>", finish)
+        self._get_region_selector().show_frame(frame, purpose)
 
     def _add_point(self, region: list[int]):
         if not self.config["page"].get("anchor_text"):
@@ -612,8 +651,16 @@ class DcsOcrApp:
                 for (key, in_mapping), (variable, value_type) in variables.items():
                     parent = mapping if in_mapping else point
                     raw = variable.get().strip()
-                    parsed = parse_register_address(raw, reference_base) if value_type == "address" else raw
-                    parent[key] = float(parsed) if value_type == "float" else int(parsed) if value_type in ("int", "address") else raw
+                    if value_type == "address":
+                        parsed = parse_register_address(raw, reference_base)
+                    else:
+                        parsed = raw
+                    if value_type == "float":
+                        parent[key] = float(parsed)
+                    elif value_type in ("int", "address"):
+                        parent[key] = int(parsed)
+                    else:
+                        parent[key] = raw
                 point["required"] = required_var.get()
                 if self._save():
                     self._refresh_points()

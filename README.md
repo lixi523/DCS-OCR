@@ -54,7 +54,7 @@ $env:Path = "D:\Documents\Code\DCS-OCR\.venv\Scripts;$env:Path"
 
 ## 自动构建与发布
 
-GitHub Actions 工作流位于 `.github/workflows/build-release.yml`：推送到 `main` 或提交 Pull Request 时在 Windows runner 上运行测试；推送 `v*` 标签时在测试通过后准备官方模型、执行 PyInstaller 便携构建、生成 `DCS-OCR-<tag>-win64.zip` 并创建或更新对应的 GitHub Release。也可以在 Actions 页面手动触发 `workflow_dispatch`，仅执行测试、构建并上传工作流 artifact（不创建 Release）。发布标签版本必须与 `pyproject.toml` 和 `dcs_ocr.__version__` 一致，例如 `v0.1.1`。
+GitHub Actions 工作流位于 `.github/workflows/build-release.yml`：推送到 `main` 或提交 Pull Request 时在 Windows runner 上运行测试；推送 `v*` 标签时在测试通过后准备官方模型、执行 PyInstaller 便携构建、生成 `DCS-OCR-<tag>-win64.zip` 并创建或更新对应的 GitHub Release。也可以在 Actions 页面手动触发 `workflow_dispatch`，仅执行测试、构建并上传工作流 artifact（不创建 Release）。发布标签版本必须与 `pyproject.toml` 和 `dcs_ocr.__version__` 一致，例如 `v0.1.2`。
 
 ## 验证
 
