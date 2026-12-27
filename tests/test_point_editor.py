@@ -36,9 +36,7 @@ def test_double_click_editor_saves_parameters_without_changing_existing_addresse
         root.update_idletasks()
         errors = []
         monkeypatch.setattr("dcs_ocr.ui.messagebox.showerror", lambda *a, **kw: errors.append(a))
-        actions = next(w for w in root.winfo_children() if isinstance(w, ttk.Frame))
-        button = next(w for w in actions.winfo_children()
-                      if isinstance(w, ttk.Button) and w.cget("text") == "重新框选选中点位")
+        button = app.edit_button
         button.invoke()
         assert not any(isinstance(w, tk.Toplevel) for w in root.winfo_children())
 

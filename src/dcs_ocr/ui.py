@@ -3,9 +3,10 @@ from __future__ import annotations
 import logging
 import queue
 import tkinter as tk
+import unicodedata
 from tkinter import messagebox, simpledialog, ttk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from . import __version__
 from .capture import WindowsCapture
@@ -34,6 +35,260 @@ from .tray import TrayController
 APP_GITHUB_URL = "https://github.com/lixi523/DCS-OCR"
 LOG_MAX_LINES = 500
 logger = logging.getLogger(__name__)
+
+
+class _Tooltip:
+    def __init__(self, widget, text: str):
+        self.widget = widget
+        self.text = text
+        self._window = None
+        self._after_id = None
+        try:
+            widget.bind("<Enter>", self._schedule, add="+")
+            widget.bind("<Leave>", self._hide, add="+")
+        except TypeError:
+            widget.bind("<Enter>", self._schedule)
+            widget.bind("<Leave>", self._hide)
+
+    def _schedule(self, _event=None):
+        self._cancel_schedule()
+        self._after_id = self.widget.after(500, self._show)
+
+    def _cancel_schedule(self):
+        if self._after_id is not None:
+            try:
+                self.widget.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
+
+    def _show(self):
+        self._after_id = None
+        if self._window is not None:
+            return
+        window = tk.Toplevel(self.widget)
+        window.wm_overrideredirect(True)
+        window.attributes("-topmost", True)
+        ttk.Label(window, text=self.text, relief="solid", borderwidth=1, padding=(4, 2)).pack()
+        window.update_idletasks()
+        x = self.widget.winfo_rootx() + (self.widget.winfo_width() - window.winfo_width()) // 2
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        window.geometry(f"+{x}+{y}")
+        self._window = window
+
+    def _hide(self, _event=None):
+        self._cancel_schedule()
+        if self._window is not None:
+            self._window.destroy()
+            self._window = None
+
+
+def _build_start_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    margin = 2 * scale
+    draw.ellipse(
+        (margin, margin, canvas_size - margin, canvas_size - margin),
+        outline="#1f2937", width=2 * scale,
+    )
+    draw.polygon(
+        (
+            (int(canvas_size * 0.43), int(canvas_size * 0.29)),
+            (int(canvas_size * 0.72), int(canvas_size * 0.50)),
+            (int(canvas_size * 0.43), int(canvas_size * 0.71)),
+        ),
+        fill="#1f2937",
+    )
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_stop_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    margin = 2 * scale
+    draw.ellipse(
+        (margin, margin, canvas_size - margin, canvas_size - margin),
+        outline="#1f2937", width=2 * scale,
+    )
+    square_margin = int(canvas_size * 0.39)
+    square_end = int(canvas_size * 0.61)
+    draw.rectangle(
+        (square_margin, square_margin, square_end, square_end),
+        fill="#1f2937",
+    )
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_anchor_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    stroke = 2 * scale
+    outer = 2 * scale
+    inner = 7 * scale
+    draw.rectangle(
+        (outer, outer, canvas_size - outer, canvas_size - outer),
+        outline="#1f2937", width=stroke,
+    )
+    draw.rectangle(
+        (inner, inner, canvas_size - inner, canvas_size - inner),
+        outline="#1f2937", width=stroke,
+    )
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_numeric_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = "#1f2937"
+    stroke = 2 * scale
+    outer = 3 * scale
+    inner = int(canvas_size * 0.30)
+    end = canvas_size - inner
+    draw.line((outer, inner, outer, outer, inner, outer), fill=color, width=stroke, joint="curve")
+    draw.line((end, outer, canvas_size - outer, outer, canvas_size - outer, inner), fill=color, width=stroke, joint="curve")
+    draw.line((outer, end, outer, canvas_size - outer, inner, canvas_size - outer), fill=color, width=stroke, joint="curve")
+    draw.line((end, canvas_size - outer, canvas_size - outer, canvas_size - outer, canvas_size - outer, end), fill=color, width=stroke, joint="curve")
+    draw.rectangle((inner, inner, end, end), outline=color, width=stroke)
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_edit_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = "#1f2937"
+    stroke = 2 * scale
+    margin = 3 * scale
+    draw.rectangle(
+        (margin, margin, canvas_size - margin, canvas_size - margin),
+        outline=color, width=stroke,
+    )
+    draw.line(
+        (int(canvas_size * 0.28), int(canvas_size * 0.72),
+         int(canvas_size * 0.43), int(canvas_size * 0.57),
+         int(canvas_size * 0.76), int(canvas_size * 0.24)),
+        fill=color, width=stroke, joint="curve",
+    )
+    draw.polygon(
+        ((int(canvas_size * 0.72), int(canvas_size * 0.20)),
+         (int(canvas_size * 0.80), int(canvas_size * 0.28)),
+         (int(canvas_size * 0.76), int(canvas_size * 0.32))),
+        fill=color,
+    )
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_delete_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = "#1f2937"
+    stroke = 2 * scale
+    left = int(canvas_size * 0.25)
+    right = int(canvas_size * 0.75)
+    top = int(canvas_size * 0.28)
+    bottom = int(canvas_size * 0.86)
+    draw.rectangle((left, top, right, bottom), outline=color, width=stroke)
+    draw.rectangle((int(canvas_size * 0.20), int(canvas_size * 0.20), int(canvas_size * 0.80), int(canvas_size * 0.27)), fill=color)
+    draw.rectangle((int(canvas_size * 0.40), int(canvas_size * 0.10), int(canvas_size * 0.60), int(canvas_size * 0.20)), fill=color)
+    for x in (int(canvas_size * 0.38), int(canvas_size * 0.50), int(canvas_size * 0.62)):
+        draw.line((x, int(canvas_size * 0.36), x, int(canvas_size * 0.78)), fill=color, width=stroke)
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_settings_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = "#1f2937"
+    center = canvas_size // 2
+    outer = int(canvas_size * 0.34)
+    inner = int(canvas_size * 0.17)
+    draw.ellipse((center - outer, center - outer, center + outer, center + outer), fill=color)
+    draw.ellipse((center - inner, center - inner, center + inner, center + inner), fill=(0, 0, 0, 0))
+    for angle in range(0, 360, 45):
+        import math
+        radians = math.radians(angle)
+        x = center + int(math.cos(radians) * canvas_size * 0.42)
+        y = center + int(math.sin(radians) * canvas_size * 0.42)
+        draw.rectangle((x - scale * 2, y - scale * 2, x + scale * 2, y + scale * 2), fill=color)
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_preview_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = "#1f2937"
+    stroke = 2 * scale
+    left, top = 3 * scale, 3 * scale
+    right, bottom = canvas_size - left, canvas_size - top
+    draw.rectangle((left, top, right, bottom), outline=color, width=stroke)
+    draw.ellipse((int(canvas_size * 0.22), int(canvas_size * 0.18), int(canvas_size * 0.38), int(canvas_size * 0.34)), fill=color)
+    draw.line((int(canvas_size * 0.12), int(canvas_size * 0.72), int(canvas_size * 0.40), int(canvas_size * 0.46), int(canvas_size * 0.62), int(canvas_size * 0.68), int(canvas_size * 0.88), int(canvas_size * 0.42)), fill=color, width=stroke, joint="curve")
+    draw.ellipse((int(canvas_size * 0.48), int(canvas_size * 0.50), int(canvas_size * 0.96), int(canvas_size * 0.92)), outline=color, width=stroke)
+    draw.ellipse((int(canvas_size * 0.63), int(canvas_size * 0.65), int(canvas_size * 0.81), int(canvas_size * 0.83)), fill=color)
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_help_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = "#1f2937"
+    stroke = 2 * scale
+    margin = 2 * scale
+    center = canvas_size // 2
+    draw.ellipse((margin, margin, canvas_size - margin, canvas_size - margin), outline=color, width=stroke)
+    draw.arc((int(canvas_size * 0.32), int(canvas_size * 0.22), int(canvas_size * 0.68), int(canvas_size * 0.66)), start=210, end=560, fill=color, width=stroke)
+    draw.line((center, int(canvas_size * 0.58), center, int(canvas_size * 0.72)), fill=color, width=stroke)
+    dot = int(canvas_size * 0.04)
+    draw.ellipse((center - dot, int(canvas_size * 0.78) - dot, center + dot, int(canvas_size * 0.78) + dot), fill=color)
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_about_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = "#1f2937"
+    stroke = 2 * scale
+    margin = 2 * scale
+    center = canvas_size // 2
+    draw.ellipse((margin, margin, canvas_size - margin, canvas_size - margin), outline=color, width=stroke)
+    draw.line((center, int(canvas_size * 0.40), center, int(canvas_size * 0.74)), fill=color, width=stroke)
+    dot = int(canvas_size * 0.045)
+    draw.ellipse((center - dot, int(canvas_size * 0.25) - dot, center + dot, int(canvas_size * 0.25) + dot), fill=color)
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def _build_save_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = "#1f2937"
+    stroke = 2 * scale
+    margin = 2 * scale
+    draw.rectangle((margin, margin, canvas_size - margin, canvas_size - margin), outline=color, width=stroke)
+    draw.rectangle((int(canvas_size * 0.25), int(canvas_size * 0.12), int(canvas_size * 0.68), int(canvas_size * 0.38)), outline=color, width=stroke)
+    draw.rectangle((int(canvas_size * 0.25), int(canvas_size * 0.58), int(canvas_size * 0.75), int(canvas_size * 0.88)), outline=color, width=stroke)
+    draw.rectangle((int(canvas_size * 0.37), int(canvas_size * 0.64), int(canvas_size * 0.63), int(canvas_size * 0.82)), fill=color)
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
 
 
 def _build_help_text() -> str:
@@ -65,7 +320,7 @@ def _build_help_text() -> str:
 
 一、首次配置
 1. 在“截图来源”中选择 window 或 desktop。
-2. window 模式下，点击“选择窗口”或填写“窗口标题包含”，确保只匹配一个 DCS 窗口。
+2. window 模式下，点击“选择窗口”或填写“窗口标题”，确保只匹配一个 DCS 窗口。
 3. desktop 模式用于周期采集整张桌面。框选锚点、新增数值点或重新框选点位时，请先填写窗口标题；框选操作会截取唯一匹配的窗口，未配置或匹配不唯一时会提示候选标题。
 4. 点击“截图预览”检查截图内容；点击“保存配置”保存当前设置。
 
@@ -86,7 +341,7 @@ def _build_help_text() -> str:
 7. 如果耗时仍经常超过门限，可在“高级设置”调整允许发布延迟；仍需确认实际 DCS 画面和 OCR 识别结果。
 
 四、Modbus TCP 读取
-1. 勾选“Modbus TCP Server 启用”，填写监听地址、端口和 Unit ID，点击“保存配置”后重新启动采集。
+1. 勾选“Modbus TCP Server 启用”，填写监听地址、端口和地址，点击“保存配置”后重新启动采集。
 2. 默认监听地址为 127.0.0.1，端口为 1502；软件提供只读 FC1/FC2/FC3/FC4，不支持写入。
 3. 新建数值点默认使用 Holding Registers/FC03、float32；每点占两个寄存器。引用主地址 = {point_1} + 2 × (ID - 1)，协议零基地址 = {point_address_for_id(1)} + 2 × (ID - 1)。ID1 = {point_1}，ID2 = {point_2}，ID3 = {point_3}；删除其他点位或修改其地址不会改变此默认公式。固定槽冲突时会提示，不会改派地址。
 4. 例如 ID1 的值占 {point_1}、{format_register_address(point_address_for_id(1) + 1)}，对应 FC03 协议起始地址 {point_address_for_id(1)}（0014H）；默认大字序下高字在前。有效状态 {format_register_address(point_address_for_id(1) + 1000)}、质量码 {format_register_address(point_address_for_id(1) + 2000)}、数据年龄 {format_register_address(point_address_for_id(1) + 3000)}，各占一个 uint16 寄存器，分别为主地址 +1000、+2000、+3000。
@@ -151,6 +406,45 @@ class RegionSelector:
         canvas.pack()
         canvas.create_image(0, 0, image=photo, anchor="nw")
         canvas.image = photo
+        if purpose is None:
+            page = self.app.config.get("page", {})
+            anchor_region = page.get("anchor_region")
+            if isinstance(anchor_region, (list, tuple)) and len(anchor_region) == 4:
+                try:
+                    anchor_x, anchor_y, anchor_width, anchor_height = (float(value) * scale for value in anchor_region)
+                except (TypeError, ValueError):
+                    pass
+                else:
+                    if anchor_width > 0 and anchor_height > 0:
+                        canvas.create_rectangle(
+                            anchor_x, anchor_y, anchor_x + anchor_width, anchor_y + anchor_height,
+                            outline="#ff0000", width=2,
+                        )
+                        canvas.create_text(
+                            anchor_x + 3, anchor_y + 3, text="锚点",
+                            anchor="nw", fill="#ff0000",
+                            font=("Segoe UI", 10, "bold"),
+                        )
+            points = page.get("points", [])
+            for point in points:
+                region = point.get("region")
+                if not isinstance(region, (list, tuple)) or len(region) != 4:
+                    continue
+                try:
+                    x, y, region_width, region_height = (float(value) * scale for value in region)
+                except (TypeError, ValueError):
+                    continue
+                if region_width <= 0 or region_height <= 0:
+                    continue
+                canvas.create_rectangle(
+                    x, y, x + region_width, y + region_height,
+                    outline="#00ff00", width=2,
+                )
+                canvas.create_text(
+                    x + 3, y + 3, text=f"ID{point.get('id', '?')}",
+                    anchor="nw", fill="#ffff00",
+                    font=("Segoe UI", 10, "bold"),
+                )
         drag = {"x": None, "y": None, "rectangle": None}
 
         def begin(event):
@@ -181,8 +475,8 @@ class DcsOcrApp:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title(f"DCS-OCR {__version__}")
-        self.root.geometry("1000x680")
-        self.root.minsize(820, 540)
+        self.root.geometry("1x1")
+        self.root.minsize(1, 1)
         self.app_dir = app_directory()
         self.config = load_config()
         self.service: AcquisitionService | None = None
@@ -195,6 +489,7 @@ class DcsOcrApp:
         self._region_selector = RegionSelector(self)
         self._build_ui()
         self._load_fields()
+        self._fit_main_window()
         try:
             self._tray_controller = TrayController(self._tray_commands)
             self._tray_controller.start()
@@ -204,52 +499,203 @@ class DcsOcrApp:
         self.root.protocol("WM_DELETE_WINDOW", self._hide_to_tray)
         self.root.after(200, self._poll_events)
 
+    def _fit_main_window(self):
+        self.root.update_idletasks()
+        width = max(520, self.root.winfo_reqwidth())
+        height = max(480, self.root.winfo_reqheight())
+        self.root.geometry(f"{width}x{height}")
+
     def _build_ui(self):
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(3, weight=1)
         target = ttk.LabelFrame(self.root, text="采集配置")
-        target.grid(row=0, column=0, sticky="ew", padx=8, pady=6)
-        for column in (1, 3, 6):
-            target.columnconfigure(column, weight=1)
-        ttk.Label(target, text="截图来源").grid(row=0, column=0, padx=5, pady=5)
+        target.grid(row=0, column=0, sticky="w", padx=6, pady=4)
+        field_padx = 1
+        field_pady = 2
+        row0 = ttk.Frame(target)
+        row0.grid(row=0, column=0, sticky="w")
+        ttk.Label(row0, text="截图来源").pack(side="left", padx=(2, 1), pady=field_pady)
         self.mode_var = tk.StringVar()
-        ttk.Combobox(target, textvariable=self.mode_var, values=("window", "desktop"), state="readonly", width=11).grid(row=0, column=1, sticky="ew", padx=4)
-        ttk.Label(target, text="窗口标题包含").grid(row=0, column=2, padx=5)
+        ttk.Combobox(row0, textvariable=self.mode_var, values=("window", "desktop"), state="readonly", width=8).pack(side="left", padx=(0, field_padx))
+        ttk.Label(row0, text="窗口标题").pack(side="left", padx=field_padx)
         self.window_var = tk.StringVar()
-        ttk.Entry(target, textvariable=self.window_var).grid(row=0, column=3, sticky="ew", padx=4)
-        ttk.Button(target, text="选择窗口", command=self._choose_window).grid(row=0, column=4, padx=4)
-        ttk.Label(target, text="周期(ms)").grid(row=0, column=5, padx=5)
+        ttk.Entry(row0, textvariable=self.window_var, width=10).pack(side="left", padx=field_padx)
+        ttk.Button(row0, text="选择窗口", command=self._choose_window).pack(side="left", padx=field_padx)
+        ttk.Label(row0, text="周期(ms)").pack(side="left", padx=field_padx)
         self.interval_var = tk.StringVar()
-        ttk.Entry(target, textvariable=self.interval_var, width=9).grid(row=0, column=6, padx=4)
-        ttk.Button(target, text="保存配置", command=self._save).grid(row=0, column=7, padx=5)
+        ttk.Entry(row0, textvariable=self.interval_var, width=5).pack(side="left", padx=field_padx)
 
-        ttk.Label(target, text="Modbus TCP Server").grid(row=1, column=0, padx=5, pady=5)
+        row1 = ttk.Frame(target)
+        row1.grid(row=1, column=0, sticky="w")
+        ttk.Label(row1, text="Modbus TCP Server").pack(side="left", padx=(2, field_padx), pady=field_pady)
         self.modbus_enabled_var = tk.BooleanVar()
-        ttk.Checkbutton(target, text="启用", variable=self.modbus_enabled_var).grid(row=1, column=1, sticky="w")
-        ttk.Label(target, text="监听地址").grid(row=1, column=2, padx=5)
+        ttk.Checkbutton(row1, text="启用", variable=self.modbus_enabled_var).pack(side="left", padx=(0, field_padx))
+        ttk.Label(row1, text="监听地址").pack(side="left", padx=field_padx)
         self.modbus_host_var = tk.StringVar()
-        ttk.Entry(target, textvariable=self.modbus_host_var).grid(row=1, column=3, sticky="ew", padx=4)
-        ttk.Label(target, text="端口").grid(row=1, column=4, padx=5)
+        ttk.Entry(row1, textvariable=self.modbus_host_var, width=10).pack(side="left", padx=field_padx)
+        ttk.Label(row1, text="端口").pack(side="left", padx=field_padx)
         self.modbus_port_var = tk.StringVar()
-        ttk.Entry(target, textvariable=self.modbus_port_var, width=8).grid(row=1, column=5, sticky="w", padx=4)
-        ttk.Label(target, text="Unit ID").grid(row=1, column=6, padx=5)
+        ttk.Entry(row1, textvariable=self.modbus_port_var, width=8).pack(side="left", padx=field_padx)
+        ttk.Label(row1, text="地址").pack(side="left", padx=field_padx)
         self.unit_id_var = tk.StringVar()
-        ttk.Entry(target, textvariable=self.unit_id_var, width=8).grid(row=1, column=7, sticky="w", padx=4)
+        ttk.Entry(row1, textvariable=self.unit_id_var, width=4).pack(side="left", padx=field_padx)
 
         actions = ttk.Frame(self.root)
         actions.grid(row=1, column=0, sticky="ew", padx=8, pady=4)
-        self.start_button = ttk.Button(actions, text="启动采集", command=self._start)
+        try:
+            self.start_icon = _build_start_icon()
+        except Exception:
+            self.start_icon = None
+        start_options = {"command": self._start}
+        if self.start_icon is not None:
+            start_options["image"] = self.start_icon
+        else:
+            start_options["text"] = "启动采集"
+        self.start_button = ttk.Button(actions, **start_options)
+        if self.start_icon is not None:
+            self.start_button.image = self.start_icon
+        self.start_tooltip = _Tooltip(self.start_button, "启动")
         self.start_button.pack(side="left", padx=2)
-        self.stop_button = ttk.Button(actions, text="停止采集", command=self._stop, state="disabled")
+        try:
+            self.stop_icon = _build_stop_icon()
+        except Exception:
+            self.stop_icon = None
+        stop_options = {"command": self._stop, "state": "disabled"}
+        if self.stop_icon is not None:
+            stop_options["image"] = self.stop_icon
+        else:
+            stop_options["text"] = "停止采集"
+        self.stop_button = ttk.Button(actions, **stop_options)
+        if self.stop_icon is not None:
+            self.stop_button.image = self.stop_icon
+        self.stop_tooltip = _Tooltip(self.stop_button, "停止")
         self.stop_button.pack(side="left", padx=2)
-        ttk.Button(actions, text="框选画面锚点", command=lambda: self._select_region("anchor")).pack(side="left", padx=2)
-        ttk.Button(actions, text="框选添加数值点", command=lambda: self._select_region("numeric")).pack(side="left", padx=2)
-        ttk.Button(actions, text="重新框选选中点位", command=self._reselect_selected_point_region).pack(side="left", padx=2)
-        ttk.Button(actions, text="删除选中点位", command=self._delete_point).pack(side="left", padx=2)
-        ttk.Button(actions, text="高级设置", command=self._advanced_settings).pack(side="left", padx=2)
-        ttk.Button(actions, text="截图预览", command=self._preview).pack(side="left", padx=2)
-        ttk.Button(actions, text="使用帮助", command=self._show_help).pack(side="left", padx=2)
-        ttk.Button(actions, text="关于", command=self._show_about).pack(side="left", padx=2)
+        try:
+            self.anchor_icon = _build_anchor_icon()
+        except Exception:
+            self.anchor_icon = None
+        anchor_options = {"command": lambda: self._select_region("anchor") }
+        if self.anchor_icon is not None:
+            anchor_options["image"] = self.anchor_icon
+        else:
+            anchor_options["text"] = "框选画面锚点"
+        self.anchor_button = ttk.Button(actions, **anchor_options)
+        if self.anchor_icon is not None:
+            self.anchor_button.image = self.anchor_icon
+        self.anchor_tooltip = _Tooltip(self.anchor_button, "框选画面锚点")
+        self.anchor_button.pack(side="left", padx=2)
+        try:
+            self.numeric_icon = _build_numeric_icon()
+        except Exception:
+            self.numeric_icon = None
+        numeric_options = {"command": lambda: self._select_region("numeric") }
+        if self.numeric_icon is not None:
+            numeric_options["image"] = self.numeric_icon
+        else:
+            numeric_options["text"] = "框选添加数值点"
+        self.numeric_button = ttk.Button(actions, **numeric_options)
+        if self.numeric_icon is not None:
+            self.numeric_button.image = self.numeric_icon
+        self.numeric_tooltip = _Tooltip(self.numeric_button, "框选添加数值点")
+        self.numeric_button.pack(side="left", padx=2)
+        try:
+            self.edit_icon = _build_edit_icon()
+        except Exception:
+            self.edit_icon = None
+        edit_options = {"command": self._reselect_selected_point_region}
+        if self.edit_icon is not None:
+            edit_options["image"] = self.edit_icon
+        else:
+            edit_options["text"] = "重新框选选中点位"
+        self.edit_button = ttk.Button(actions, **edit_options)
+        if self.edit_icon is not None:
+            self.edit_button.image = self.edit_icon
+        self.edit_tooltip = _Tooltip(self.edit_button, "重新框选选中点位")
+        self.edit_button.pack(side="left", padx=2)
+        try:
+            self.delete_icon = _build_delete_icon()
+        except Exception:
+            self.delete_icon = None
+        delete_options = {"command": self._delete_point}
+        if self.delete_icon is not None:
+            delete_options["image"] = self.delete_icon
+        else:
+            delete_options["text"] = "删除选中点位"
+        self.delete_button = ttk.Button(actions, **delete_options)
+        if self.delete_icon is not None:
+            self.delete_button.image = self.delete_icon
+        self.delete_tooltip = _Tooltip(self.delete_button, "删除选中点位")
+        self.delete_button.pack(side="left", padx=2)
+        try:
+            self.settings_icon = _build_settings_icon()
+        except Exception:
+            self.settings_icon = None
+        settings_options = {"command": self._advanced_settings}
+        if self.settings_icon is not None:
+            settings_options["image"] = self.settings_icon
+        else:
+            settings_options["text"] = "高级设置"
+        self.settings_button = ttk.Button(actions, **settings_options)
+        if self.settings_icon is not None:
+            self.settings_button.image = self.settings_icon
+        self.settings_tooltip = _Tooltip(self.settings_button, "高级设置")
+        self.settings_button.pack(side="left", padx=2)
+        try:
+            self.save_icon = _build_save_icon()
+        except Exception:
+            self.save_icon = None
+        save_options = {"command": self._save}
+        if self.save_icon is not None:
+            save_options["image"] = self.save_icon
+        else:
+            save_options["text"] = "保存配置"
+        self.save_button = ttk.Button(actions, **save_options)
+        if self.save_icon is not None:
+            self.save_button.image = self.save_icon
+        self.save_tooltip = _Tooltip(self.save_button, "保存配置")
+        self.save_button.pack(side="left", padx=2)
+        try:
+            self.preview_icon = _build_preview_icon()
+        except Exception:
+            self.preview_icon = None
+        preview_options = {"command": self._preview}
+        if self.preview_icon is not None:
+            preview_options["image"] = self.preview_icon
+        else:
+            preview_options["text"] = "截图预览"
+        self.preview_button = ttk.Button(actions, **preview_options)
+        if self.preview_icon is not None:
+            self.preview_button.image = self.preview_icon
+        self.preview_tooltip = _Tooltip(self.preview_button, "截图预览")
+        self.preview_button.pack(side="left", padx=2)
+        try:
+            self.help_icon = _build_help_icon()
+        except Exception:
+            self.help_icon = None
+        help_options = {"command": self._show_help}
+        if self.help_icon is not None:
+            help_options["image"] = self.help_icon
+        else:
+            help_options["text"] = "使用帮助"
+        self.help_button = ttk.Button(actions, **help_options)
+        if self.help_icon is not None:
+            self.help_button.image = self.help_icon
+        self.help_tooltip = _Tooltip(self.help_button, "使用帮助")
+        self.help_button.pack(side="left", padx=2)
+        try:
+            self.about_icon = _build_about_icon()
+        except Exception:
+            self.about_icon = None
+        about_options = {"command": self._show_about}
+        if self.about_icon is not None:
+            about_options["image"] = self.about_icon
+        else:
+            about_options["text"] = "关于"
+        self.about_button = ttk.Button(actions, **about_options)
+        if self.about_icon is not None:
+            self.about_button.image = self.about_icon
+        self.about_tooltip = _Tooltip(self.about_button, "关于")
+        self.about_button.pack(side="left", padx=2)
 
         status_box = ttk.LabelFrame(self.root, text="运行状态")
         status_box.grid(row=2, column=0, sticky="ew", padx=8, pady=5)
@@ -257,10 +703,13 @@ class DcsOcrApp:
         ttk.Label(status_box, textvariable=self.status_var).pack(anchor="w", padx=6, pady=5)
 
         columns = ("id", "name", "type", "value", "valid", "quality", "age")
+        headers = ("ID", "点位", "类型", "最近值", "有效", "质量码", "年龄(s)")
+        self._table_columns = columns
+        self._table_headers = headers
         self.table = ttk.Treeview(self.root, columns=columns, show="headings", height=14)
-        for column, title, width in zip(columns, ("ID", "点位", "类型", "最近值", "有效", "质量码", "年龄(s)"), (70, 180, 100, 170, 70, 90, 90)):
+        for column, title in zip(columns, headers):
             self.table.heading(column, text=title)
-            self.table.column(column, width=width, anchor="center")
+            self.table.column(column, anchor="center", stretch=False)
         self.table.grid(row=3, column=0, sticky="nsew", padx=8, pady=5)
         self.table.bind("<Double-1>", self._edit_point)
         self.log_text = tk.Text(self.root, height=6, state="disabled", wrap="word")
@@ -676,6 +1125,18 @@ class DcsOcrApp:
         for point in self.config["page"].get("points", []):
             label = "OCR 数值"
             self.table.insert("", "end", values=(point["id"], point["name"], label, "", "否", 1, "--"))
+        self._fit_table_columns()
+
+    def _fit_table_columns(self):
+        for index, column in enumerate(self._table_columns):
+            texts = [self._table_headers[index]]
+            texts.extend(str(self.table.set(item, column) or "") for item in self.table.get_children())
+            width = max(self._table_text_width(text) for text in texts) + 24
+            self.table.column(column, width=max(52, width))
+
+    @staticmethod
+    def _table_text_width(text: str) -> int:
+        return sum(14 if unicodedata.east_asian_width(char) in ("W", "F") else 8 for char in str(text))
 
     def _start(self):
         try:
@@ -750,6 +1211,7 @@ class DcsOcrApp:
                 values[5] = state.quality_code
                 values[6] = state.age_seconds()
                 self.table.item(item, values=values)
+        self._fit_table_columns()
         self.status_var.set(
             f"帧 {event['frame_seq']} | 截图 {'OK' if event['capture_ok'] else '失败'} | "
             f"画面 {'OK' if event['page_match_ok'] else '未确认'} | 必采点 {'OK' if event['acquisition_ok'] else '未通过'} | "
