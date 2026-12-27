@@ -291,6 +291,44 @@ def _build_save_icon(size: int = 28):
     return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
 
 
+def _build_choose_window_icon(size: int = 28):
+    scale = 4
+    canvas_size = size * scale
+    image = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = "#1f2937"
+    stroke = 2 * scale
+    margin = 2 * scale
+    top = int(canvas_size * 0.18)
+    bottom = int(canvas_size * 0.78)
+    draw.rectangle((margin, top, int(canvas_size * 0.88), bottom), outline=color, width=stroke)
+    draw.rectangle((margin, top, int(canvas_size * 0.88), int(canvas_size * 0.34)), outline=color, width=stroke)
+    draw.line(
+        (int(canvas_size * 0.14), int(canvas_size * 0.25), int(canvas_size * 0.86), int(canvas_size * 0.25)),
+        fill=color,
+        width=stroke,
+    )
+    draw.line(
+        (int(canvas_size * 0.58), int(canvas_size * 0.82), int(canvas_size * 0.82), int(canvas_size * 0.58)),
+        fill=color,
+        width=stroke,
+        joint="curve",
+    )
+    draw.line(
+        (int(canvas_size * 0.58), int(canvas_size * 0.82), int(canvas_size * 0.50), int(canvas_size * 0.64)),
+        fill=color,
+        width=stroke,
+        joint="curve",
+    )
+    draw.line(
+        (int(canvas_size * 0.58), int(canvas_size * 0.82), int(canvas_size * 0.76), int(canvas_size * 0.90)),
+        fill=color,
+        width=stroke,
+        joint="curve",
+    )
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+
+
 def _build_help_text() -> str:
     point_1 = format_register_address(point_address_for_id(1))
     point_2 = format_register_address(point_address_for_id(2))
@@ -501,7 +539,7 @@ class DcsOcrApp:
 
     def _fit_main_window(self):
         self.root.update_idletasks()
-        width = max(520, self.root.winfo_reqwidth())
+        width = max(460, self.root.winfo_reqwidth())
         height = max(480, self.root.winfo_reqheight())
         self.root.geometry(f"{width}x{height}")
 
@@ -509,7 +547,7 @@ class DcsOcrApp:
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(3, weight=1)
         target = ttk.LabelFrame(self.root, text="采集配置")
-        target.grid(row=0, column=0, sticky="w", padx=6, pady=4)
+        target.grid(row=0, column=0, sticky="ew", padx=8, pady=4)
         field_padx = 1
         field_pady = 2
         row0 = ttk.Frame(target)
@@ -519,8 +557,21 @@ class DcsOcrApp:
         ttk.Combobox(row0, textvariable=self.mode_var, values=("window", "desktop"), state="readonly", width=8).pack(side="left", padx=(0, field_padx))
         ttk.Label(row0, text="窗口标题").pack(side="left", padx=field_padx)
         self.window_var = tk.StringVar()
-        ttk.Entry(row0, textvariable=self.window_var, width=10).pack(side="left", padx=field_padx)
-        ttk.Button(row0, text="选择窗口", command=self._choose_window).pack(side="left", padx=field_padx)
+        ttk.Entry(row0, textvariable=self.window_var, width=14).pack(side="left", padx=field_padx, ipadx=1)
+        try:
+            self.choose_window_icon = _build_choose_window_icon()
+        except Exception:
+            self.choose_window_icon = None
+        choose_window_options = {"command": self._choose_window}
+        if self.choose_window_icon is not None:
+            choose_window_options["image"] = self.choose_window_icon
+        else:
+            choose_window_options["text"] = "选择窗口"
+        self.choose_window_button = ttk.Button(row0, **choose_window_options)
+        if self.choose_window_icon is not None:
+            self.choose_window_button.image = self.choose_window_icon
+        self.choose_window_tooltip = _Tooltip(self.choose_window_button, "选择窗口")
+        self.choose_window_button.pack(side="left", padx=field_padx)
         ttk.Label(row0, text="周期(ms)").pack(side="left", padx=field_padx)
         self.interval_var = tk.StringVar()
         ttk.Entry(row0, textvariable=self.interval_var, width=5).pack(side="left", padx=field_padx)
@@ -535,7 +586,7 @@ class DcsOcrApp:
         ttk.Entry(row1, textvariable=self.modbus_host_var, width=10).pack(side="left", padx=field_padx)
         ttk.Label(row1, text="端口").pack(side="left", padx=field_padx)
         self.modbus_port_var = tk.StringVar()
-        ttk.Entry(row1, textvariable=self.modbus_port_var, width=8).pack(side="left", padx=field_padx)
+        ttk.Entry(row1, textvariable=self.modbus_port_var, width=4).pack(side="left", padx=field_padx)
         ttk.Label(row1, text="地址").pack(side="left", padx=field_padx)
         self.unit_id_var = tk.StringVar()
         ttk.Entry(row1, textvariable=self.unit_id_var, width=4).pack(side="left", padx=field_padx)
@@ -712,7 +763,7 @@ class DcsOcrApp:
             self.table.column(column, anchor="center", stretch=False)
         self.table.grid(row=3, column=0, sticky="nsew", padx=8, pady=5)
         self.table.bind("<Double-1>", self._edit_point)
-        self.log_text = tk.Text(self.root, height=6, state="disabled", wrap="word")
+        self.log_text = tk.Text(self.root, width=1, height=6, state="disabled", wrap="word")
         self.log_text.grid(row=4, column=0, sticky="ew", padx=8, pady=5)
         self._refresh_points()
 
