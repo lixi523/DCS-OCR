@@ -550,7 +550,19 @@ def test_help_window_is_scrollable_read_only_non_modal_and_reused(monkeypatch):
     assert "grab_set" not in dir(windows[0])
     assert ("configure", {"state": "disabled"}) in texts[0].calls
     content = next(call[2] for call in texts[0].calls if call[0] == "insert")
-    for phrase in ("首次配置", "锚点", "重新框选选中点位", "质量码", "40021", "FC03"):
+    for phrase in (
+        "首次配置",
+        "气泡提示",
+        "选择 DCS 窗口",
+        "截图预览",
+        "红色框",
+        "绿色框",
+        "锚点",
+        "重新框选选中点位",
+        "质量码",
+        "40021",
+        "FC03",
+    ):
         assert phrase in content
     assert buttons[0].kwargs["text"] == "关闭"
     assert buttons[0].kwargs["command"]
