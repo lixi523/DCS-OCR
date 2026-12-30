@@ -134,17 +134,12 @@ class WindowsCapture:
         try:
             memory_dc = self.gdi32.CreateCompatibleDC(screen_dc)
             if not memory_dc:
-                raise OSError("CreateCompatibleDC failed")
+                raise OSError(self._api_failure("CreateCompatibleDC"))
             bitmap = self.gdi32.CreateCompatibleBitmap(screen_dc, width, height)
             if not bitmap:
-                raise OSError("CreateCompatibleBitmap failed")
+                raise OSError(self._api_failure("CreateCompatibleBitmap"))
             previous = self.gdi32.SelectObject(memory_dc, bitmap)
-            if handle is not None:
-                success = self.user32.PrintWindow(wintypes.HWND(handle), memory_dc, PW_RENDERFULLCONTENT)
-            else:
-                success = self.gdi32.BitBlt(memory_dc, 0, 0, width, height, screen_dc, left, top, SRCCOPY | CAPTUREBLT)
-            if not success:
-                raise OSError("The Windows capture API did not return an image")
+            self._blit(memory_dc, screen_dc, left, top, width, height, handle)
             self.gdi32.SelectObject(memory_dc, previous)
             return self._bitmap_to_rgb(memory_dc, bitmap, width, height)
         finally:
@@ -155,6 +150,37 @@ class WindowsCapture:
             if memory_dc:
                 self.gdi32.DeleteDC(memory_dc)
             self.user32.ReleaseDC(None, screen_dc)
+
+    def _blit(self, memory_dc, screen_dc, left: int, top: int, width: int, height: int, handle: int | None):
+        attempts = []
+        if handle is not None:
+            hwnd = wintypes.HWND(handle)
+            attempts.append(("PrintWindow(PW_RENDERFULLCONTENT)",
+                             lambda: self.user32.PrintWindow(hwnd, memory_dc, PW_RENDERFULLCONTENT)))
+            attempts.append(("PrintWindow(0)", lambda: self.user32.PrintWindow(hwnd, memory_dc, 0)))
+        attempts.append(("BitBlt(SRCCOPY|CAPTUREBLT)",
+                         lambda: self.gdi32.BitBlt(memory_dc, 0, 0, width, height, screen_dc, left, top,
+                                                   SRCCOPY | CAPTUREBLT)))
+        attempts.append(("BitBlt(SRCCOPY)",
+                         lambda: self.gdi32.BitBlt(memory_dc, 0, 0, width, height, screen_dc, left, top, SRCCOPY)))
+        failures = []
+        for name, call in attempts:
+            ctypes.set_last_error(0)
+            if call():
+                return
+            failures.append(self._api_failure(name))
+        raise OSError(f"截图 API 未返回图像（{width}x{height}）：" + "；".join(failures))
+
+    @staticmethod
+    def _api_failure(api: str) -> str:
+        code = ctypes.get_last_error()
+        if not code:
+            return f"{api} 失败（Win32 错误码 0）"
+        try:
+            text = ctypes.FormatError(code).strip()
+        except Exception:
+            text = ""
+        return f"{api} 失败（Win32 错误码 {code}{'：' + text if text else ''}）"
 
     def _bitmap_to_rgb(self, memory_dc, bitmap, width: int, height: int):
         import numpy as np
@@ -177,6 +203,6 @@ class WindowsCapture:
             0,
         )
         if lines != height:
-            raise OSError("GetDIBits returned an incomplete frame")
+            raise OSError(self._api_failure("GetDIBits"))
         bgra = np.frombuffer(buffer, dtype=np.uint8).reshape((height, width, 4))
         return bgra[:, :, [2, 1, 0]].copy()

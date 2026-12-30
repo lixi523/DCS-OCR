@@ -74,6 +74,7 @@ try {
     $stagingDistDirectory = Join-Path $workDirectory "dist"
     New-Item -ItemType Directory -Path $stagingDistDirectory | Out-Null
     & $pythonExecutable -m PyInstaller --noconfirm --clean --windowed --onedir `
+        --uac-admin `
         --distpath $stagingDistDirectory `
         --workpath $workDirectory `
         --name DCS-OCR `
