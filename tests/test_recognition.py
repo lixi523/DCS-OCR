@@ -1,6 +1,5 @@
 import os
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -27,5 +26,8 @@ def test_unicode_model_directory_is_mapped_to_ascii_alias(tmp_path):
         assert os.path.samefile(alias, model_dir)
         assert ascii_model_directory(model_dir) == alias
     finally:
-        if os.path.lexists(alias) and not os.path.samefile(alias, Path(os.getcwd())):
-            os.rmdir(alias)
+        if os.path.lexists(alias):
+            try:
+                os.rmdir(alias)
+            except OSError:
+                pass
